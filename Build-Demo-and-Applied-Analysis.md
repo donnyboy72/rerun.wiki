@@ -11,13 +11,15 @@ I built Rerun on an Apple Silicon Mac running macOS 26.6.2 (`arm64`). My develop
 
 I installed Rust using `rustup`:
 I installed Pixi using "brew install pixi"
-I ran "pixi run ensure=pyo3-build-cfg
+I ran "pixi run ensure=-yo3-build-cfg
 Finally run "pixi run rerun" to start viewer
 
 Issues I ran into
+
 The .git directory still existed, so it was a valid clone. Git's index file was missing. The index is Git's internal record of which files should be checked out and staged. Thousands of tracked files appeared deleted, including pixi.toml and pyproject.toml.
 
-How to I fixed was 
+How I fixed issue
+
 git ls-files --deleted -z |
 git \
   -c filter.lfs.process= \
