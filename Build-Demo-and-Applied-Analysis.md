@@ -99,6 +99,9 @@ classDiagram
 | Observation | `crates/store/re_chunk/src/chunk.rs`, structs `Chunk` and `ChunkComponents` | Poor match. The code does not represent each observation with one `Observation` class. Observations are divided into timeline values and component columns and grouped into chunks. This makes an individual observation harder to find and understand in the code, although the column-based design allows Rerun to process large amounts of data efficiently. |
 | View | `crates/store/re_sdk_types/src/blueprint/archetypes/view_blueprint.rs`, struct `ViewBlueprint`; `crates/viewer/re_viewer_context/src/view/view_class.rs`, trait `ViewClass` | Partial match. `ViewBlueprint` stores a view’s configuration, while implementations of `ViewClass` control how different views behave. The domain concept is recognizable, but its configuration and behavior are separated in the code. |
 
+The Observation gap is interesting because Rerun groups many observations into chunks instead of storing each one as a separate object. This is similar to Minecraft, where blocks are grouped into chunks so the game can load and render sections of the world efficiently. Rerun groups related data so it can process and display large recordings faster. A Rerun chunk groups data by entity, time, and component, while a Minecraft chunk groups blocks by their location in the world.<br>
+
+
 
 ## Two Iteration Paragraphs
 
