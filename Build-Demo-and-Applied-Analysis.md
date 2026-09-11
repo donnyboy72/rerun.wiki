@@ -16,11 +16,11 @@ I ran "pixi run ensure=-yo3-build-cfg<br>
 Finally run "pixi run rerun" to start viewer<br>
 Build took about 45 minutes<br>
 
-## Issues I ran into<br>
+### Issues I ran into<br>
 
 The .git directory still existed, so it was a valid clone. Git's index file was missing. The index is Git's internal record of which files should be checked out and staged. Thousands of tracked files appeared deleted, including pixi.toml and pyproject.toml.
 
-## How I fixed issue<br>
+### How I fixed issue<br>
 
 git ls-files --deleted -z |
 git \
