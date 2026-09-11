@@ -9,10 +9,12 @@ I built Rerun on an Apple Silicon Mac running macOS 26.6.2 (`arm64`). My develop
 - Cargo 1.96.0
 - Git 2.50.1
 
+Following build.md<br>
 I installed Rust using `rustup`<br>
 I installed Pixi using "brew install pixi" <br>
 I ran "pixi run ensure=-yo3-build-cfg<br>
 Finally run "pixi run rerun" to start viewer<br>
+Build took about 45 minutes<br>
 
 Issues I ran into<br>
 
