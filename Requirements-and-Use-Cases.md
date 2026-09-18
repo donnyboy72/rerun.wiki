@@ -216,7 +216,7 @@ An application developer or data analyst opens a recording in the Viewer, select
 
 ## Use Case Diagram
 
-![Rerun use case diagram](requirements-use-cases.png)
+<img width="619" height="369" alt="image" src="https://github.com/user-attachments/assets/59b250e9-1b72-4d43-b412-17df7699700d" />
 
 The editable diagram source is [`requirements-use-cases.puml`](requirements-use-cases.puml).
 
@@ -234,4 +234,4 @@ The editable diagram source is [`requirements-use-cases.puml`](requirements-use-
 7:51 PM
 
 
-<img width="619" height="369" alt="image" src="https://github.com/user-attachments/assets/59b250e9-1b72-4d43-b412-17df7699700d" />
+
