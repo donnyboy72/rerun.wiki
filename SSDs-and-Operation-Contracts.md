@@ -265,6 +265,27 @@ Rerun helps developers inspect recorded application data over time. It is simila
 | `moveTimeCursor(timelineName, position)` | `timelineName`: the timeline to use; `position`: the selected point in time | Views at the selected time | The user moves through the recording, and Rerun updates the views. This can happen repeatedly, so it appears inside a loop. |
 | `selectEntity(entityPath)` | `entityPath`: the identifier of the recorded object | Applicable properties and data | The user selects an entity to inspect its details. |
 
+### Mapping the openRecording Contract to the Domain Model
+
+The `openRecording(sourceLocation)` operation appears in the SSD and operation contract. The domain model shows the concepts, attributes, and associations affected by that operation.
+
+| Contract element | Domain-model element |
+| --- | --- |
+| `sourceLocation` parameter | `DataSource.location` |
+| Source being opened | `DataSource` |
+| Recording loaded from the source | `Recording` |
+| Source provides the recording | `DataSource` **supplies** `Recording` |
+| Session created by the operation | `ViewingSession` |
+| Session status is set to `open` | `ViewingSession.status` |
+| Initial cursor position is selected | `ViewingSession.currentPosition` |
+| Analyst is associated with the session | `Analyst` **conducts** `ViewingSession` |
+| Session is associated with the recording | `ViewingSession` **explores** `Recording` |
+| Session is associated with the default timeline | `ViewingSession` **uses** `Timeline` |
+| Compatible views are associated with the session | `ViewingSession` **contains** `View` |
+| Views are associated with displayable entities | `View` **displays** `Entity` |
+
+The `openRecording` operation is not shown as a method in the domain model because the domain model describes domain concepts and relationships rather than system operations. Its postconditions are represented by the classes, attributes, and associations listed above.
+
 ### Operation Contract Presented
 
 The selected contract is `openRecording(sourceLocation)`.
