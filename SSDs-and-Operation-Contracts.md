@@ -250,6 +250,29 @@ The editable diagram source is [`explore-recording-over-time-ssd.mmd`](https://g
 - Each new `View` was associated with the `ViewingSession`.
 - Each new `View` was associated with one or more displayable `Entity` instances from the `Recording`.
 
+## Two Minute Presentation Guide
+
+### What Rerun Does
+
+Rerun helps developers inspect recorded application data over time. It is similar to scrubbing through a video, except each moment can contain structured data such as images, 3D objects, sensor measurements, and application logs.
+
+### Explore Recording Over Time SSD
+
+| System event | Parameters | Return value | Simple explanation |
+| --- | --- | --- | --- |
+| `requestOpenRecording()` | None | Source-selection request | The user asks Rerun to begin opening a recording. |
+| `openRecording(sourceLocation)` | `sourceLocation`: the file path or URL of the recording | Recording summary and compatible views | Rerun loads the recording and prepares views that can display its data. |
+| `moveTimeCursor(timelineName, position)` | `timelineName`: the timeline to use; `position`: the selected point in time | Views at the selected time | The user moves through the recording, and Rerun updates the views. This can happen repeatedly, so it appears inside a loop. |
+| `selectEntity(entityPath)` | `entityPath`: the identifier of the recorded object | Applicable properties and data | The user selects an entity to inspect its details. |
+
+### Operation Contract Presented
+
+The selected contract is `openRecording(sourceLocation)`.
+
+Before the operation, an analyst must be using the system. A readable data source must exist at the supplied location, and that source must provide a recording containing at least one displayable entity.
+
+After the operation, Rerun creates a viewing session. The session's status is set to `open`, and its current position is set to the initial position of the default timeline. The viewing session is associated with the analyst, recording, and timeline. Rerun also creates compatible views and associates those views with the viewing session and the entities they display.
+
 ## AI Use Log
 
 | Date | Tool | How AI Was Used | Verification Performed |
