@@ -123,89 +123,6 @@ These changes let the SSD operations and contracts refer only to classes, attrib
 
 The editable diagram source is [`updated-domain-model.mmd`](https://github.com/donnyboy72/rerun/blob/main/docs/updated-domain-model.mmd).
 
-## SSD for Log Time Aware Data
-
-```mermaid
-sequenceDiagram
-    actor User as DeveloperOrAnalyst
-    participant S as RerunSystem
-    User->>S: initializeRecording(applicationId)
-    S-->>User: recordingId
-    User->>S: setTimelinePosition(timelineName, position)
-    S-->>User: timeline context accepted
-    loop each observation
-        User->>S: logObservation(entityPath, componentBatches, isStatic)
-        S-->>User: observationId
-    end
-```
-
-The editable diagram source is [`log-time-aware-data-ssd.mmd`](https://github.com/donnyboy72/rerun/blob/main/docs/log-time-aware-data-ssd.mmd).
-
-### Operation Contract for logObservation
-
-**Operation:** `logObservation(entityPath: String, componentBatches: ComponentBatch[*], isStatic: Boolean)`
-
-**Cross-references:** Use Case Log Time Aware Data, main success scenario steps 5-6; extensions 5a and 5b
-
-**Preconditions:**
-
-- An enabled `Recording` is active for the `Analyst`.
-- `componentBatches` contains one or more valid `ComponentBatch` values.
-- If `isStatic` is false, the active `Recording` has at least one current `TimePoint` associated with a `Timeline`.
-
-**Postconditions:**
-
-- An `Observation` instance was created.
-- `Observation.observationId` was set to a new unique value.
-- `Observation.static` was set to `isStatic`.
-- The `Observation` was associated with the active `Recording`.
-- If no `Entity` with `Entity.entityPath` equal to `entityPath` existed, an `Entity` instance was created and `Entity.entityPath` was set to `entityPath`.
-- The `Observation` was associated with the `Entity` whose `Entity.entityPath` equals `entityPath`.
-- One or more `ComponentBatch` instances were created from `componentBatches`.
-- Each new `ComponentBatch.componentType` and `ComponentBatch.value` was set from the corresponding value in `componentBatches`.
-- Each new `ComponentBatch` was associated with the `Observation`.
-- If `isStatic` is false, the `Observation` was associated with each current `TimePoint`; if `isStatic` is true, no `TimePoint` association was formed.
-
-## SSD for Save Recording File
-
-```mermaid
-sequenceDiagram
-    actor User as DeveloperOrAnalyst
-    participant S as RerunSystem
-    User->>S: saveRecording(path, writeFooter)
-    S-->>User: save destination accepted
-    loop one or more observations
-        User->>S: logObservation(entityPath, componentBatches, isStatic)
-        S-->>User: observationId
-    end
-    User->>S: disconnectRecording()
-    S-->>User: saved file path
-```
-
-The editable diagram source is [`save-recording-file-ssd.mmd`](https://github.com/donnyboy72/rerun/blob/main/docs/save-recording-file-ssd.mmd).
-
-### Operation Contract for saveRecording
-
-**Operation:** `saveRecording(path: FilePath, writeFooter: Boolean)`
-
-**Cross-references:** Use Case Save Recording File, main success scenario steps 1-3; extensions 2a and 3a
-
-**Preconditions:**
-
-- An enabled `Recording` is active.
-- `Recording.applicationId` is set.
-- `path` identifies a writable destination.
-- The active `Recording` is not already associated with a `RecordingFile`.
-
-**Postconditions:**
-
-- A `RecordingFile` instance was created.
-- `RecordingFile.path` was set to `path`.
-- `RecordingFile.writeFooter` was set to `writeFooter`.
-- `RecordingFile.status` was set to `open`.
-- `RecordingFile.footerComplete` was set to `false`.
-- The `RecordingFile` was associated with the active `Recording`.
-
 ## SSD for Explore Recording Over Time
 
 ```mermaid
@@ -293,6 +210,90 @@ The selected contract is `openRecording(sourceLocation)`.
 Before the operation, an analyst must be using the system. A readable data source must exist at the supplied location, and that source must provide a recording containing at least one displayable entity.
 
 After the operation, Rerun creates a viewing session. The session's status is set to `open`, and its current position is set to the initial position of the default timeline. The viewing session is associated with the analyst, recording, and timeline. Rerun also creates compatible views and associates those views with the viewing session and the entities they display.
+
+## SSD for Log Time Aware Data
+
+```mermaid
+sequenceDiagram
+    actor User as DeveloperOrAnalyst
+    participant S as RerunSystem
+    User->>S: initializeRecording(applicationId)
+    S-->>User: recordingId
+    User->>S: setTimelinePosition(timelineName, position)
+    S-->>User: timeline context accepted
+    loop each observation
+        User->>S: logObservation(entityPath, componentBatches, isStatic)
+        S-->>User: observationId
+    end
+```
+
+The editable diagram source is [`log-time-aware-data-ssd.mmd`](https://github.com/donnyboy72/rerun/blob/main/docs/log-time-aware-data-ssd.mmd).
+
+### Operation Contract for logObservation
+
+**Operation:** `logObservation(entityPath: String, componentBatches: ComponentBatch[*], isStatic: Boolean)`
+
+**Cross-references:** Use Case Log Time Aware Data, main success scenario steps 5-6; extensions 5a and 5b
+
+**Preconditions:**
+
+- An enabled `Recording` is active for the `Analyst`.
+- `componentBatches` contains one or more valid `ComponentBatch` values.
+- If `isStatic` is false, the active `Recording` has at least one current `TimePoint` associated with a `Timeline`.
+
+**Postconditions:**
+
+- An `Observation` instance was created.
+- `Observation.observationId` was set to a new unique value.
+- `Observation.static` was set to `isStatic`.
+- The `Observation` was associated with the active `Recording`.
+- If no `Entity` with `Entity.entityPath` equal to `entityPath` existed, an `Entity` instance was created and `Entity.entityPath` was set to `entityPath`.
+- The `Observation` was associated with the `Entity` whose `Entity.entityPath` equals `entityPath`.
+- One or more `ComponentBatch` instances were created from `componentBatches`.
+- Each new `ComponentBatch.componentType` and `ComponentBatch.value` was set from the corresponding value in `componentBatches`.
+- Each new `ComponentBatch` was associated with the `Observation`.
+- If `isStatic` is false, the `Observation` was associated with each current `TimePoint`; if `isStatic` is true, no `TimePoint` association was formed.
+
+## SSD for Save Recording File
+
+```mermaid
+sequenceDiagram
+    actor User as DeveloperOrAnalyst
+    participant S as RerunSystem
+    User->>S: saveRecording(path, writeFooter)
+    S-->>User: save destination accepted
+    loop one or more observations
+        User->>S: logObservation(entityPath, componentBatches, isStatic)
+        S-->>User: observationId
+    end
+    User->>S: disconnectRecording()
+    S-->>User: saved file path
+```
+
+The editable diagram source is [`save-recording-file-ssd.mmd`](https://github.com/donnyboy72/rerun/blob/main/docs/save-recording-file-ssd.mmd).
+
+### Operation Contract for saveRecording
+
+**Operation:** `saveRecording(path: FilePath, writeFooter: Boolean)`
+
+**Cross-references:** Use Case Save Recording File, main success scenario steps 1-3; extensions 2a and 3a
+
+**Preconditions:**
+
+- An enabled `Recording` is active.
+- `Recording.applicationId` is set.
+- `path` identifies a writable destination.
+- The active `Recording` is not already associated with a `RecordingFile`.
+
+**Postconditions:**
+
+- A `RecordingFile` instance was created.
+- `RecordingFile.path` was set to `path`.
+- `RecordingFile.writeFooter` was set to `writeFooter`.
+- `RecordingFile.status` was set to `open`.
+- `RecordingFile.footerComplete` was set to `false`.
+- The `RecordingFile` was associated with the active `Recording`.
+
 
 ## AI Use Log
 
