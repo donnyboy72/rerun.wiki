@@ -8,6 +8,10 @@ Evidence: the root [`Cargo.toml`](https://github.com/donnyboy72/rerun/blob/main/
 
 ## Logical Architecture Diagram
 
+Rerun is a visualization program that helps developers record and inspect data from systems such as robots and computer-vision applications.
+Its architecture is a hybrid layered and event-driven architecture. In simple terms, the SDK receives data from the developer, the transport layer moves that data, the storage layer organizes it, and the Viewer displays it.
+The arrows show the direction that information and dependencies move through these parts.
+
 ```mermaid
 flowchart TB
     subgraph Clients[Client and Integration Layer]
