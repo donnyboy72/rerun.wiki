@@ -108,6 +108,9 @@ The Python [`RecordingStream`](https://github.com/donnyboy72/rerun/blob/main/rer
 
 This diagram expands `moveTimeCursor` from the Explore Recording Over Time SSD.
 
+First, the user moves the cursor. The Viewer’s App receives a time-control command. It asks StoreHub for the active recording and its configuration. The TimeControl object then uses the recording’s EntityDb to find the data associated with the selected time.
+After that, the Viewer refreshes the screen and displays the recording at the new time. The diagram opens the system box and shows the objects that cooperate after the user moves the cursor.
+
 ```mermaid
 sequenceDiagram
     actor User as Analyst
