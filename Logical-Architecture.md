@@ -12,6 +12,14 @@ Rerun is a visualization program that helps developers record and inspect data f
 Its architecture is a hybrid layered and event-driven architecture. In simple terms, the SDK receives data from the developer, the transport layer moves that data, the storage layer organizes it, and the Viewer displays it.
 The arrows show the direction that information and dependencies move through these parts.
 
+Client and Integration: This is where developers send data into Rerun using the SDK or command line.
+
+Transport and Ingestion: This moves data from the SDK into the rest of Rerun.
+
+Storage and Query: This stores the data and finds it when needed.
+
+Viewer and Presentation: This displays the data and lets the user interact with it.
+
 ```mermaid
 flowchart TB
     subgraph Clients[Client and Integration Layer]
