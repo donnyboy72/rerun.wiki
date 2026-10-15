@@ -309,19 +309,20 @@ This proposal has not been implemented.
 
 ### The concrete problem today
 
-`PreviewCell` already owns its embedded `View` objects, but the callers implement the behavior associated with those objects.
-`Column._log_to_stream()` checks whether its cell is specifically a `PreviewCell` and builds the preview configuration from `self.cell.views`.
-Separately, `TableBlueprint._log_to_stream()` checks every column for `PreviewCell` and reaches into `column.cell.views` to discover the views it must write to the recording stream.
+A preview cell needs two things saved: the view it will display and settings that tell the cell which view to use.
+Before our change, `PreviewCell` held the views, but two other classes handled the special instructions for saving them:
 
-The same cell-specific knowledge is spread across two callers: both know that previews contain views, while one also knows the preview archetype and the representation of view references.
-The cell itself mostly stores data and a kind identifier.
-That makes the generic column and blueprint classes responsible for part of a concrete cell type's serialization behavior.
-This coupling exists today, even without adding any new cell types.
+- `TableBlueprint` checked whether each cell was a preview, took its views, and saved the view definitions.
+- `Column` also checked whether its cell was a preview and built the settings that pointed to those views.
 
-For example, configuring a preview column with a `Spatial2DView` requires two coordinated steps: write the view definition and write its path into the preview column's configuration.
-Those steps are currently implemented in different callers rather than exposed by the object that owns the view.
-A developer maintaining preview serialization must understand and update that distributed behavior.
-A cell needing similar resources cannot express that behavior through the current `_Cell` interface, which only provides `_kind`.
+This worked, but both classes needed to know the special rules for previews.
+Someone changing how preview settings were saved could have to update both places, even though `PreviewCell` already held the information they needed.
+
+Our change lets the callers ask the cell two questions: “Which views do you need?” and “Please save your extra settings.”
+`PreviewCell` supplies the preview-specific answers, while `TableBlueprint` still makes sure shared views are saved only once.
+The table looks the same; the special instructions now live with the preview cell instead of being spread across its callers.
+
+The excerpts below show the code **before** the refactoring.
 
 **Existing preview handling in `Column._log_to_stream()`** (`table.py:132`):
 
@@ -937,3 +938,4 @@ The presentation still needs a personal rehearsal to confirm delivery under five
 | 2026-10-14 | OpenAI Codex | Added a system-context diagram locating the cell Strategy in Python blueprint configuration and datatype naming in the Rust Viewer and separate documentation tool. | Checked the diagram against the changed source files and existing responsibilities; distinguished configuration from drawing, runtime from code generation, and the two datatype naming models. |
 | 2026-10-15 | OpenAI Codex | Expanded Observer, Builder, Composite, and Strategy with GoF intent, standard roles, categories, and everyday examples before the project-specific explanations. | Checked that Observer describes one-to-many notification, Builder distinguishes construction from representation, Composite describes part-whole structure, and Strategy describes interchangeable behavior. Distinguished the fluent Rust Builder variation from the classic GoF structure. |
 | 2026-10-15 | OpenAI Codex | Added the requested Minecraft analogy connection table to the Strategy explanation. | Mapped the analogy to the actual responsibilities of TableBlueprint, Column, _Cell, and PreviewCell, and clarified that the analogy is not Minecraft implementation documentation. |
+| 2026-10-15 | OpenAI Codex | Simplified the Part 2 problem explanation into the two required pieces of preview configuration, the callers’ previous roles, and the new cell-owned behavior. | Preserved the distinction between view definitions and references, shared-view coordination, and before-change code excerpts. |
