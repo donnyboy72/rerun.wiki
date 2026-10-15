@@ -557,6 +557,27 @@ The calls go directly to the selected cell's method implementations.
 `TableBlueprint` still coordinates shared views because it knows about all layouts; that responsibility did not move into individual cells.
 This diagram explains the problem identified in Part 2 and the implementation in Part 3.
 
+### Minecraft analogy for the Strategy change
+
+Imagine a program that saves a Minecraft storage room containing ordinary chests and shulker boxes so it can rebuild the room later.
+In this simplified analogy, shulker boxes require extra information and settings beyond the common container settings.
+Before the refactoring, the room manager and container organizer each recognize shulker boxes and implement their special rules themselves.
+Afterward, they ask every container the same questions: “What extra information do you need saved?” and “Please write your special settings.”
+The shulker box object supplies its own special behavior; ordinary containers use the default behavior when nothing extra is needed.
+
+| Minecraft analogy | Rerun connection |
+| --- | --- |
+| Room manager organizing the whole storage room | `TableBlueprint` coordinates all layouts and saves each shared view once. |
+| Container organizer handling common names and locations | `Column` writes common settings such as the column name and visibility. |
+| Questions every container agrees to answer | The `_Cell` interface provides `_blueprint_views()` and `_log_to_stream()`. |
+| Shulker box supplying its special information and settings | `PreviewCell` supplies required views and writes its own preview settings. |
+| Ordinary container with no extra work in this simplified example | Other cells inherit no extra views and no additional configuration by default. |
+| Rebuilt storage room looks the same | The displayed table and saved configuration remain the same after the refactoring. |
+
+The Strategy connection is that organizers use common operations while the selected object supplies the behavior.
+Instead of saying “I recognize your type, so I will handle your special rules,” the organizer says “You handle your special rules.”
+This analogy explains our code organization; it does not describe Minecraft's actual implementation or claim ordinary Minecraft chests contain no saved data.
+
 ### What is easier to change
 
 Preview serialization and the interpretation of preview view dependencies now live with `PreviewCell` rather than in two consumers.
@@ -915,3 +936,4 @@ The presentation still needs a personal rehearsal to confirm delivery under five
 | 2026-10-14 | OpenAI Codex | Added two Mermaid before-and-after responsibility diagrams explaining the Part 2–3 Strategy and Part 4 Information Expert refactoring, with plain-language labels beside real type names. | Checked arrows against the implementation: cells own extra configuration, TableBlueprint retains shared-view coordination, and naming delegates to the two existing datatype models. Diagram source is also saved in the repository documentation. |
 | 2026-10-14 | OpenAI Codex | Added a system-context diagram locating the cell Strategy in Python blueprint configuration and datatype naming in the Rust Viewer and separate documentation tool. | Checked the diagram against the changed source files and existing responsibilities; distinguished configuration from drawing, runtime from code generation, and the two datatype naming models. |
 | 2026-10-15 | OpenAI Codex | Expanded Observer, Builder, Composite, and Strategy with GoF intent, standard roles, categories, and everyday examples before the project-specific explanations. | Checked that Observer describes one-to-many notification, Builder distinguishes construction from representation, Composite describes part-whole structure, and Strategy describes interchangeable behavior. Distinguished the fluent Rust Builder variation from the classic GoF structure. |
+| 2026-10-15 | OpenAI Codex | Added the requested Minecraft analogy connection table to the Strategy explanation. | Mapped the analogy to the actual responsibilities of TableBlueprint, Column, _Cell, and PreviewCell, and clarified that the analogy is not Minecraft implementation documentation. |
