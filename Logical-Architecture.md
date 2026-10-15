@@ -8,6 +8,18 @@ Evidence: the root [`Cargo.toml`](https://github.com/donnyboy72/rerun/blob/main/
 
 ## Logical Architecture Diagram
 
+Rerun is a visualization program that helps developers record and inspect data from systems such as robots and computer-vision applications.
+Its architecture is a hybrid layered and event-driven architecture. In simple terms, the SDK receives data from the developer, the transport layer moves that data, the storage layer organizes it, and the Viewer displays it.
+The arrows show the direction that information and dependencies move through these parts.
+
+Client and Integration: This is where developers send data into Rerun using the SDK or command line.
+
+Transport and Ingestion: This moves data from the SDK into the rest of Rerun.
+
+Storage and Query: This stores the data and finds it when needed.
+
+Viewer and Presentation: This displays the data and lets the user interact with it.
+
 ```mermaid
 flowchart TB
     subgraph Clients[Client and Integration Layer]
@@ -103,6 +115,9 @@ The Python [`RecordingStream`](https://github.com/donnyboy72/rerun/blob/main/rer
 ## Interaction Diagram 2 Move the Time Cursor
 
 This diagram expands `moveTimeCursor` from the Explore Recording Over Time SSD.
+
+First, the user moves the cursor. The Viewer’s App receives a time-control command. It asks StoreHub for the active recording and its configuration. The TimeControl object then uses the recording’s EntityDb to find the data associated with the selected time.
+After that, the Viewer refreshes the screen and displays the recording at the new time. The diagram opens the system box and shows the objects that cooperate after the user moves the cursor.
 
 ```mermaid
 sequenceDiagram
@@ -206,3 +221,4 @@ Source: [`crates/viewer/re_viewer/src/app/command_handling.rs`](https://github.c
 | Date | Tool | How AI Was Used | Verification Performed |
 | --- | --- | --- | --- |
 | 2026-09-29 | OpenAI Codex | Read the assignment, inspected the Rerun checkout, traced dependencies and two object-level operations, and drafted the architecture description, Mermaid diagrams, concern, and GRASP findings. | Rendered and visually inspected all four assignment pages. Checked directory boundaries and crate dependencies in the root, SDK, storage, and Viewer manifests. Traced logging through `_log.py`, `python_bridge.rs`, and native `recording_stream.rs`. Traced time-control handling through `command_handling.rs`, `StoreHub`, `TimeControl`, and `EntityDb`. Opened every class, trait, method, and code excerpt named on this page. Confirmed no implementation files were staged. |
+| 2026-10-02 | OpenAI Codex | Helped prepare a simple 90-second presentation by summarizing the four architectural layers, explaining the Move Time Cursor interaction diagram, and simplifying the architectural concern and proposed solution. | Compared the presentation notes with the existing Logical Architecture wiki page and verified that `App`, `StoreHub`, `TimeControl`, `EntityDb`, and `ViewerEventDispatcher` match the objects shown in the interaction diagram. |
