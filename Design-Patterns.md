@@ -602,6 +602,109 @@ Part 4 below documents the separate datatype-formatting refactoring associated w
 I removed those lookups and delegated naming to the datatype objects, applying GRASP Information Expert while leaving UI hierarchy and Markdown layout with their existing consumers.
 This reduces duplicated naming responsibility and aligns non-nested UI labels with table formatting, including preserving the distinction between `Utf8` and `LargeUtf8` and between `Binary` and `LargeBinary`.
 
+### Before and after code
+
+These excerpts come from the parent and result of [the Part 4 commit](https://github.com/donnyboy72/rerun/commit/c51f3bc97829fce3f04125f94b6c098cb6c9a78f).
+They show the naming changes; surrounding layout code is omitted.
+
+**Viewer before:** `DataTypeUi` first tried its own lookup and only asked the datatype for a name when that lookup had no answer.
+The following is the non-nested branch of its existing match expression:
+
+```rust
+non_nested => {
+    let label = simple_data_type_string(non_nested)
+        .map(|s| s.to_owned())
+        .unwrap_or_else(|| non_nested.to_string());
+    DataTypeUi {
+        type_name: label,
+        content: None,
+    }
+}
+```
+
+That branch used this hand-written lookup:
+
+```rust
+pub(crate) fn simple_data_type_string(datatype: &DataType) -> Option<&'static str> {
+    match datatype {
+        DataType::Null => Some("Null"),
+        DataType::Boolean => Some("Boolean"),
+        DataType::Int8 => Some("Int8"),
+        DataType::Int16 => Some("Int16"),
+        DataType::Int32 => Some("Int32"),
+        DataType::Int64 => Some("Int64"),
+        DataType::UInt8 => Some("UInt8"),
+        DataType::UInt16 => Some("UInt16"),
+        DataType::UInt32 => Some("UInt32"),
+        DataType::UInt64 => Some("UInt64"),
+        DataType::Float16 => Some("Float16"),
+        DataType::Float32 => Some("Float32"),
+        DataType::Float64 => Some("Float64"),
+        DataType::Utf8 | DataType::LargeUtf8 => Some("Utf8"),
+        DataType::Binary | DataType::LargeBinary => Some("Binary"),
+        _ => None,
+    }
+}
+```
+
+**Viewer after:** the lookup was removed, and the branch asks the datatype for its name directly:
+
+```rust
+non_nested => DataTypeUi {
+    type_name: non_nested.to_string(),
+    content: None,
+},
+```
+
+In plain language, `to_string()` asks the datatype to describe itself as text using its existing `Display` implementation.
+For example, `LargeBinary` now produces the label `LargeBinary` instead of being renamed `Binary` by the extra lookup.
+`content: None` is unchanged: this branch has no expandable child fields to display.
+
+**Documentation before:** the generator also maintained its own list of names:
+
+```rust
+fn atomic_datatype_docs(page: &mut String, datatype: &AtomicDataType) {
+    match datatype {
+        AtomicDataType::Null => page.push_str("Null"),
+        AtomicDataType::Boolean => page.push_str("Boolean"),
+        AtomicDataType::Int8 => page.push_str("Int8"),
+        AtomicDataType::Int16 => page.push_str("Int16"),
+        AtomicDataType::Int32 => page.push_str("Int32"),
+        AtomicDataType::Int64 => page.push_str("Int64"),
+        AtomicDataType::UInt8 => page.push_str("UInt8"),
+        AtomicDataType::UInt16 => page.push_str("UInt16"),
+        AtomicDataType::UInt32 => page.push_str("UInt32"),
+        AtomicDataType::UInt64 => page.push_str("UInt64"),
+        AtomicDataType::Float16 => page.push_str("Float16"),
+        AtomicDataType::Float32 => page.push_str("Float32"),
+        AtomicDataType::Float64 => page.push_str("Float64"),
+    }
+}
+```
+
+Its atomic-type branch called that helper:
+
+```rust
+DataType::Atomic(atomic) => {
+    atomic_datatype_docs(page, atomic);
+}
+```
+
+**Documentation after:** the helper was removed, and the branch uses the atomic datatype's existing display behavior:
+
+```rust
+DataType::Atomic(atomic) => {
+    write!(page, "{atomic}").ok();
+}
+```
+
+Here, `write!` appends the datatype's name to the documentation text in `page`.
+The `{atomic}` expression uses the generator datatype's already-derived `Display` implementation.
+The names in the generated documentation remain the same, but the documentation writer no longer maintains another list of them.
+
+**GRASP connection:** Information Expert assigns naming to the datatype objects that already supply the names.
+The UI still handles screen layout, and the generator still handles documentation layout.
+
 ### Before and after who supplies datatype names
 
 Before the change, consumers repeated naming rules that datatype objects already provided.
@@ -939,3 +1042,4 @@ The presentation still needs a personal rehearsal to confirm delivery under five
 | 2026-10-15 | OpenAI Codex | Expanded Observer, Builder, Composite, and Strategy with GoF intent, standard roles, categories, and everyday examples before the project-specific explanations. | Checked that Observer describes one-to-many notification, Builder distinguishes construction from representation, Composite describes part-whole structure, and Strategy describes interchangeable behavior. Distinguished the fluent Rust Builder variation from the classic GoF structure. |
 | 2026-10-15 | OpenAI Codex | Added the requested Minecraft analogy connection table to the Strategy explanation. | Mapped the analogy to the actual responsibilities of TableBlueprint, Column, _Cell, and PreviewCell, and clarified that the analogy is not Minecraft implementation documentation. |
 | 2026-10-15 | OpenAI Codex | Simplified the Part 2 problem explanation into the two required pieces of preview configuration, the callers’ previous roles, and the new cell-owned behavior. | Preserved the distinction between view definitions and references, shared-view coordination, and before-change code excerpts. |
+| 2026-10-16 | OpenAI Codex | Added before-and-after Rust code for both Part 4 naming changes, with plain-language explanations and a link to the implementation commit. | Extracted the UI branch and removed lookup functions directly from commit c51f3bc978 and its parent; checked the replacement documentation branch against the commit. No implementation changes. |
