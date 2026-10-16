@@ -527,57 +527,66 @@ For class, describe the first as “preparing the display instructions” and th
 
 ### Before and after who handles preview settings
 
-Read the arrows as “asks” or “does work for.”
-Before the refactoring, two callers knew the details of a preview cell.
-Afterward, they ask through shared cell operations, and `PreviewCell` handles its own special configuration.
+Before, the organizers knew the preview's special rules.
+After, the preview cell handles its own special rules through operations shared by all cell types.
 
 ```mermaid
 flowchart TB
-    subgraph before[Before the change]
-        BC["Column: writes common column settings"]
-        BT["TableBlueprint: organizes layouts"]
-        BP["PreviewCell: holds its views"]
-        BC -->|"Checks for PreviewCell and builds preview settings"| BP
-        BT -->|"Checks for PreviewCell and extracts its views"| BP
+    subgraph Before["BEFORE: organizers handle preview rules"]
+        BT["TableBlueprint<br/>Finds the preview's views"]
+        BC["Column<br/>Builds the preview's settings"]
+        BP["PreviewCell<br/>Holds the information"]
+        BT -->|"Reads views directly"| BP
+        BC -->|"Reads views directly"| BP
     end
-    subgraph after[After the change]
-        AC["Column: writes common column settings"]
-        AT["TableBlueprint: gathers views and writes each shared view once"]
-        AI["Shared _Cell operations: log settings and supply required views"]
-        AP["PreviewCell: supplies its views and writes preview settings"]
-        AO["Other cells: no extra settings or required views by default"]
-        AC -->|"Asks cell to write its extra settings"| AI
-        AT -->|"Asks each cell which views it needs"| AI
-        AI -->|"Selected cell is a preview"| AP
-        AI -->|"Selected cell is another kind"| AO
+    subgraph After["AFTER: the cell handles its own rules"]
+        AT["TableBlueprint<br/>Asks: Which views do you need?"]
+        AC["Column<br/>Asks: Write your extra settings"]
+        AP["PreviewCell<br/>Supplies its views<br/>Writes its preview settings"]
+        AT -->|"Asks the cell"| AP
+        AC -->|"Delegates to the cell"| AP
     end
 ```
 
-The shared `_Cell` operations are the Strategy interface, not an extra object that receives messages at runtime.
-The calls go directly to the selected cell's method implementations.
-`TableBlueprint` still coordinates shared views because it knows about all layouts; that responsibility did not move into individual cells.
-This diagram explains the problem identified in Part 2 and the implementation in Part 3.
+`TableBlueprint` still saves each shared view definition once.
+`Column` still writes common settings such as the column name and visibility.
+The diagram focuses on the preview case; the callers use the shared `_Cell` operations rather than requiring a preview-specific type check.
 
-### Minecraft analogy for the strategy change
+### TV-screen analogy before and after
 
-Imagine a program that saves a Minecraft storage room containing ordinary chests and shulker boxes so it can rebuild the room later.
-In this simplified analogy, shulker boxes require extra information and settings beyond the common container settings.
-Before the refactoring, the room manager and container organizer each recognize shulker boxes and implement their special rules themselves.
-Afterward, they ask every container the same questions: “What extra information do you need saved?” and “Please write your special settings.”
-The shulker box object supplies its own special behavior; ordinary containers use the default behavior when nothing extra is needed.
+Imagine each preview cell is a TV screen.
+A **view** defines a channel, such as “show the camera images.”
+The **preview settings** tell a particular screen which channel to use.
+These are display instructions, not a copy of the camera recording itself.
 
-| Minecraft analogy | Rerun connection |
+| TV-screen analogy | Rerun connection |
 | --- | --- |
-| Room manager organizing the whole storage room | `TableBlueprint` coordinates all layouts and saves each shared view once. |
-| Container organizer handling common names and locations | `Column` writes common settings such as the column name and visibility. |
-| Questions every container agrees to answer | The `_Cell` interface provides `_blueprint_views()` and `_log_to_stream()`. |
-| Shulker box supplying its special information and settings | `PreviewCell` supplies required views and writes its own preview settings. |
-| Ordinary container with no extra work in this simplified example | Other cells inherit no extra views and no additional configuration by default. |
-| Rebuilt storage room looks the same | The displayed table and saved configuration remain the same after the refactoring. |
+| TV screen | A preview cell described by `PreviewCell`. |
+| Channel definition: what that channel shows | A `View`, such as a `Spatial2DView` configured to show camera images. |
+| A screen's channel selection | Preview settings referencing the view's blueprint path. |
+| Organizer coordinating channels needed across all screens | `TableBlueprint`. |
+| Organizer handling each screen's common settings | `Column`. |
 
-The Strategy connection is that organizers use common operations while the selected object supplies the behavior.
-Instead of saying “I recognize your type, so I will handle your special rules,” the organizer says “You handle your special rules.”
-This analogy explains our code organization; it does not describe Minecraft's actual implementation or claim ordinary Minecraft chests contain no saved data.
+**Before the change:**
+
+1. `TableBlueprint` checks, “Is this a preview screen?” It reads the screen's stored views directly to find its channels.
+2. `TableBlueprint` saves each required channel definition once, even if several screens use it.
+3. `Column` writes common screen settings, such as its name and visibility.
+4. `Column` also checks, “Is this a preview screen?” It reads the views and writes the special setting, “This screen uses the camera channel.”
+5. `PreviewCell` mostly holds the view information while the organizers handle those special rules.
+
+**After the change:**
+
+1. `TableBlueprint` asks each screen, “Which channels do you need?”
+2. `PreviewCell` answers, “I need the camera channel,” by supplying its views through `_blueprint_views()`.
+3. `TableBlueprint` still saves each required channel definition once.
+4. `Column` still writes the common settings, then asks the screen, “Write your special settings.”
+5. `PreviewCell` writes, “This screen uses the camera channel,” through its own `_log_to_stream()` implementation.
+
+The screen shows the same picture afterward.
+The difference is that the organizers no longer implement the preview screen's special channel-setting rules: the screen handles those itself.
+That is the Strategy connection: callers use common operations, while the selected cell supplies the behavior.
+This is an analogy for the configuration code, not a description of a real TV implementation.
 
 ### What is easier to change
 
@@ -1044,3 +1053,4 @@ The presentation still needs a personal rehearsal to confirm delivery under five
 | 2026-10-15 | OpenAI Codex | Simplified the Part 2 problem explanation into the two required pieces of preview configuration, the callers’ previous roles, and the new cell-owned behavior. | Preserved the distinction between view definitions and references, shared-view coordination, and before-change code excerpts. |
 | 2026-10-16 | OpenAI Codex | Added before-and-after Rust code for both Part 4 naming changes, with plain-language explanations and a link to the implementation commit. | Extracted the UI branch and removed lookup functions directly from commit c51f3bc978 and its parent; checked the replacement documentation branch against the commit. No implementation changes. |
 | 2026-10-16 | OpenAI Codex | Explained Observer’s role, table and column responsibilities, the Strategy before-and-after behavior using Minecraft, and the Part 4 Rust code. Clarified that non_nested is a match binding, datatype descriptions are separate from recorded values, and to_string produces a UI label rather than a cross-language data representation. Updated submission materials and synchronized the repository documentation with the wiki. | Checked explanations against both implementation commits and existing datatype naming code. Verified the wiki contains Parts 1–6 and six Mermaid diagrams, retained the two distinct code commits, and checked that diagram source is included under docs. No implementation code changed; previously passing results remain 16 Python tests and 35 Rust tests. |
+| 2026-10-16 | OpenAI Codex | Replaced the Part 3 responsibility chart with the simpler before-and-after graph, replaced the Minecraft analogy with the TV-screen analogy, and included the view/channel connection and both workflows. | Checked that TableBlueprint retains shared-view definitions, Column retains common settings, and PreviewCell supplies dependencies and writes its extra configuration after delegation. |
