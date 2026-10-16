@@ -558,7 +558,7 @@ The calls go directly to the selected cell's method implementations.
 `TableBlueprint` still coordinates shared views because it knows about all layouts; that responsibility did not move into individual cells.
 This diagram explains the problem identified in Part 2 and the implementation in Part 3.
 
-### Minecraft analogy for the Strategy change
+### Minecraft analogy for the strategy change
 
 Imagine a program that saves a Minecraft storage room containing ordinary chests and shulker boxes so it can rebuild the room later.
 In this simplified analogy, shulker boxes require extra information and settings beyond the common container settings.
@@ -1043,3 +1043,4 @@ The presentation still needs a personal rehearsal to confirm delivery under five
 | 2026-10-15 | OpenAI Codex | Added the requested Minecraft analogy connection table to the Strategy explanation. | Mapped the analogy to the actual responsibilities of TableBlueprint, Column, _Cell, and PreviewCell, and clarified that the analogy is not Minecraft implementation documentation. |
 | 2026-10-15 | OpenAI Codex | Simplified the Part 2 problem explanation into the two required pieces of preview configuration, the callers’ previous roles, and the new cell-owned behavior. | Preserved the distinction between view definitions and references, shared-view coordination, and before-change code excerpts. |
 | 2026-10-16 | OpenAI Codex | Added before-and-after Rust code for both Part 4 naming changes, with plain-language explanations and a link to the implementation commit. | Extracted the UI branch and removed lookup functions directly from commit c51f3bc978 and its parent; checked the replacement documentation branch against the commit. No implementation changes. |
+| 2026-10-16 | OpenAI Codex | Explained Observer’s role, table and column responsibilities, the Strategy before-and-after behavior using Minecraft, and the Part 4 Rust code. Clarified that non_nested is a match binding, datatype descriptions are separate from recorded values, and to_string produces a UI label rather than a cross-language data representation. Updated submission materials and synchronized the repository documentation with the wiki. | Checked explanations against both implementation commits and existing datatype naming code. Verified the wiki contains Parts 1–6 and six Mermaid diagrams, retained the two distinct code commits, and checked that diagram source is included under docs. No implementation code changed; previously passing results remain 16 Python tests and 35 Rust tests. |
