@@ -288,322 +288,119 @@ The public tuple conversion API restricts which sinks can be combined through `M
 
 **Evidence:** `crates/top/re_sdk/src/log_sink.rs:39,140,151,308,332,574,629`; `crates/top/re_sdk/src/recording_stream.rs:450,1662,2183`.
 
-## Part 2 a missing strategy for table cell configuration
+## Part 2 a missing prototype for container hierarchies
 
-**Proposed design pattern: Strategy (behavioral).**
+**Selected issue:** [#7923: Add clone for view containers](https://github.com/rerun-io/rerun/issues/7923).
+**Implementation branch:** `fix-7923-clone-view-containers`.
+This replaces the abandoned table-cell Strategy proposal; that implementation was reverted on `a8-design-patterns`.
 
-**GoF explanation:** Strategy defines a family of algorithms, encapsulates each one, and makes them interchangeable through a common interface.
-The Context uses a selected Strategy, while ConcreteStrategies supply the different implementations.
-This allows behavior to vary without placing each algorithm inside the context.
-It is behavioral because it organizes how a task is performed.
+### What problem exists today
 
-**Everyday example:** a route planner delegates route calculation to a walking or driving strategy through the same operation.
-The planner does not need to implement both routing algorithms itself.
+A container arranges viewer panels into tabs, rows, columns, or a grid, and can contain other containers.
+Rerun can clone one view, but its Clone menu action only accepts `Item::View`.
+A user who wants another copy of a configured dashboard must recreate its nested containers manually.
 
-**How the proposal applies it:**
-The proposed change is in the Python SDK's table blueprint code, specifically `Column`, `TableBlueprint`, and the cell types in `_table_cells.py`.
-A table blueprint tells the Viewer how a table should look.
-A column's `cell` option selects a presentation such as a link, thumbnail, flag, or embedded recording preview.
-The proposed Strategy controls how that presentation's configuration is written into the blueprint; actual visual rendering remains in the Viewer.
-This proposal has not been implemented.
+`ContainerBlueprint` has Rust's ordinary `Clone`, but that keeps the same identifier and child references.
+It does not create an independent dashboard.
+A correct copy must allocate new identifiers, copy every descendant, and replace references such as the active tab with references to the copied children.
+This missing operation concerns the viewer's configuration; it does not copy the recorded sensor data.
 
-### The concrete problem today
+**Assignment limitation:** this extends a missing capability rather than removing a demonstrated long conditional or duplicated reconstruction code.
+Prototype already exists for individual views; the missing application is an independent copy of a whole container hierarchy.
+The assignment justification is the identity and reference problem above, not an invented claim that Rerun already duplicates container-copying code.
 
-A preview cell needs two things saved: the view it will display and settings that tell the cell which view to use.
-Before our change, `PreviewCell` held the views, but two other classes handled the special instructions for saving them:
+### The GoF pattern and proposed design
 
-- `TableBlueprint` checked whether each cell was a preview, took its views, and saved the view definitions.
-- `Column` also checked whether its cell was a preview and built the settings that pointed to those views.
+**Prototype is a creational GoF pattern:** create a new object by copying an existing configured object instead of rebuilding its configuration from scratch.
+Here the selected container is the prototype.
+The result is a recursively copied container hierarchy whose views retain their settings but receive new identifiers.
 
-This worked, but both classes needed to know the special rules for previews.
-Someone changing how preview settings were saved could have to update both places, even though `PreviewCell` already held the information they needed.
+The proposed responsibility split is:
 
-Our change lets the callers ask the cell two questions: “Which views do you need?” and “Please save your extra settings.”
-`PreviewCell` supplies the preview-specific answers, while `TableBlueprint` still makes sure shared views are saved only once.
-The table looks the same; the special instructions now live with the preview cell instead of being spread across its callers.
+- The context menu requests a copy and selects the result.
+- `ViewportBlueprint` locates the hierarchy and coordinates insertion into the existing layout.
+- `ContainerBlueprint` copies its settings and remaps its child references.
+- The existing `ViewBlueprint::duplicate()` copies each view, including its stored properties and overrides.
 
-The excerpts below show the code **before** the refactoring.
-
-**Existing preview handling in `Column._log_to_stream()`** (`table.py:132`):
-
-```python
-if isinstance(self.cell, PreviewCell):
-    stream.log(path, TableColumnPreview(views=[view.blueprint_path() for view in self.cell.views]))
+```mermaid
+classDiagram
+    class CloneViewAction {
+        +process_container(ctx, container_id) void
+    }
+    class ViewportBlueprint {
+        +duplicate_container(container_id, ctx) Option~ContainerId~
+    }
+    class ContainerBlueprint {
+        +id: ContainerId
+        +contents: Vec~Contents~
+        +active_tab: Option~Contents~
+        +duplicate(id, duplicate_child) Option~ContainerBlueprint~
+    }
+    class ViewBlueprint {
+        +id: ViewId
+        +duplicate(store_context, query) ViewBlueprint
+    }
+    CloneViewAction ..> ViewportBlueprint : requests copy
+    ViewportBlueprint ..> ContainerBlueprint : copies recursively
+    ViewportBlueprint ..> ViewBlueprint : reuses existing prototype operation
+    ContainerBlueprint o-- ContainerBlueprint : nested containers
+    ContainerBlueprint o-- ViewBlueprint : child views
 ```
 
-**Existing preview discovery in `TableBlueprint._log_to_stream()`** (`table.py`, excerpt):
-
-```python
-views: dict[str, View] = {
-    view.blueprint_path(): view
-    for columns in layouts
-    for column in columns
-    if isinstance(column.cell, PreviewCell)
-    for view in column.cell.views
-}
-
-for view in views.values():
-    view._log_to_stream(stream)
-```
-
-There is an important existing guarantee here: if table and card layouts share a preview view, the dictionary deduplicates it by blueprint path so it is logged once.
-The refactoring must preserve that behavior and the order in which view definitions and column references are logged.
-
-### The proposed design
-
-Turn the existing `_Cell` base into a behavioral Strategy interface for cell configuration.
-Use the existing concrete classes as implementations rather than introduce a parallel hierarchy.
-The cell objects already identify the selected presentation; the missing piece is delegating their configuration behavior to them.
-
-| Strategy role | Type | Responsibility after the change |
-| --- | --- | --- |
-| Context | `Column` | Write common column properties, then delegate cell-specific configuration to its selected cell. |
-| Strategy interface | `_Cell` | Expose cell-specific configuration logging and any referenced view definitions. |
-| Concrete strategy | `PreviewCell` | Supply its views and write `TableColumnPreview` with their blueprint paths. |
-| Other concrete strategies | `LinkCell`, `ThumbnailCell`, `FlagCell`, `EntryKindCell` | Use the default behavior of no extra configuration and no referenced views. |
-| Coordinator | `TableBlueprint` | Gather view dependencies through the shared interface, deduplicate them, and log views before layouts and columns. |
-
-Two private methods are proposed, with final signatures to be settled in Part 3:
-
-- `_blueprint_views()` returns the views required by a cell; the base implementation returns an empty tuple and `PreviewCell` returns its `views`.
-- `_log_to_stream(stream, path)` writes additional cell-specific configuration; the base implementation does nothing and `PreviewCell` writes the preview archetype.
-
-`Column` would keep ownership of common properties such as the display name, visibility, editable setting, and cell kind.
-It would ask the selected cell to write any additional configuration after those common properties.
-`TableBlueprint` would gather views by calling the shared method on each configured cell, then retain its existing deduplication and logging order.
-Neither caller would need an `isinstance(..., PreviewCell)` branch for serialization.
-
-### How it would work for a real preview column
-
-Suppose a caller creates `Column("recording/link", cell=PreviewCell(view))` and uses that column in both table and card layouts.
-
-1. `PreviewCell` stores the `view`, as it already does today.
-2. `TableBlueprint` asks each configured cell for its view dependencies through `_blueprint_views()`.
-3. `PreviewCell` supplies the view; other cell implementations supply no views.
-4. `TableBlueprint` deduplicates the returned views by blueprint path and writes the shared view once.
-5. Each layout logs its column configuration through `Column`.
-6. `Column` writes its common properties and delegates extra configuration to the cell's `_log_to_stream()` method.
-7. `PreviewCell` writes its own view references at that layout's column path.
-
-The resulting blueprint should contain exactly the same view definitions and column components as before.
-The improvement is that preview-specific serialization lives in `PreviewCell`, and the callers operate through a shared interface.
-These are interchangeable serialization behaviors, which is why the proposed pattern is Strategy.
-The existing classes provide a starting point for the pattern, but their serialization behavior is currently implemented outside that hierarchy.
+Names and signatures above describe the intended implementation and will be checked against the finished code.
+Rust structs represent classes; the copy operations are an idiomatic Prototype implementation without an artificial inheritance hierarchy.
 
 ### Connection to GRASP
 
-**Current responsibility problem: Information Expert and Low Coupling.**
-`PreviewCell` has the information about its views, but `Column` and `TableBlueprint` interpret that information and implement preview-specific serialization.
-Those callers depend on a concrete cell class and its data representation.
+**Information Expert:** the blueprint model has the information needed to copy layouts, settings, and references.
+**Low Coupling and High Cohesion:** the context menu should request duplication rather than reconstructing every container and view property itself.
+The proposal supplies this missing responsibility in the model and avoids introducing that construction knowledge into the UI.
 
-**Principles the change applies: Information Expert, Low Coupling, and Polymorphism.**
-Move the interpretation and serialization of preview configuration to the cell that owns it.
-Give the callers a common interface and let the selected cell implementation determine the behavior.
-`TableBlueprint` should continue coordinating and deduplicating view definitions because it has information about all layouts; individual cells do not.
-This keeps cross-layout coordination separate from cell-specific configuration and improves cohesion in both places.
+## Part 3 implement container cloning
 
-### Scope and validation for part 3
-
-The proposed change is limited to handwritten Python files `rerun_py/rerun_sdk/rerun/blueprint/_table_cells.py` and `rerun_py/rerun_sdk/rerun/blueprint/table.py`, plus relevant tests.
-It would preserve public constructors, existing accepted values, generated archetypes, and the serialized blueprint format.
-The `FlagCell` checks enforcing editing and card-layout restrictions are separate validation rules and are outside this serialization refactoring.
-The change would not introduce new renderers or promise support for arbitrary user-defined renderer types.
-
-Existing tests in `rerun_py/tests/unit/test_table_blueprint.py` verify actual saved blueprint components for preview and flag columns across table and card layouts.
-`test_table_blueprint_logs_shared_preview_once` verifies the shared view is logged once.
-Part 3 would run those tests, check ordinary cells and absent cells still require no extra configuration, and verify that delegation uses the common interface rather than a hard-coded preview type check.
-Required Python formatting and relevant checks would follow.
-
-**Why this is stronger than the compression proposal:** the responsibility split affects an existing feature and can be demonstrated with a current preview-column example.
-The refactoring would relocate real behavior from two callers into the existing cell hierarchy, rather than primarily prepare for a hypothetical new algorithm.
-The current code is short and functional, so this remains a modest design improvement rather than a fix for an observed runtime failure.
-
-**Evidence:** `rerun_py/rerun_sdk/rerun/blueprint/_table_cells.py` (`_Cell` and `PreviewCell`); `rerun_py/rerun_sdk/rerun/blueprint/table.py` (`Column._log_to_stream` and `TableBlueprint._log_to_stream`); `rerun_py/tests/unit/test_table_blueprint.py` (`test_table_blueprint_logs_layouts_columns_and_preview_views` and `test_table_blueprint_logs_shared_preview_once`).
-
-## Part 3 implement the table cell strategy
-
-The cell hierarchy now owns cell-specific blueprint behavior.
-`_Cell` defines `_blueprint_views()` and `_log_to_stream(stream, path)`.
-Ordinary cell types inherit empty view dependencies and no additional configuration, while `PreviewCell` overrides both operations.
-The public constructors and cell kinds are unchanged.
+**Status: in progress; no completion or passing-test claim yet.**
+No pull request will be opened.
 
 ### Before
 
-`Column` constructed preview settings after checking the concrete cell type:
-
-```python
-if isinstance(self.cell, PreviewCell):
-    stream.log(path, TableColumnPreview(views=[view.blueprint_path() for view in self.cell.views]))
+```rust
+fn supports_item(&self, _ctx: &ContextMenuContext<'_>, item: &Item) -> bool {
+    matches!(item, Item::View(_))
+}
 ```
 
-`TableBlueprint` separately checked for `PreviewCell` before accessing its `views` to collect dependencies.
+The Clone action is restricted to one view, and container blueprints have no independent subtree-copy operation.
 
-### After
+### Intended after
 
-The selected cell controls its extra configuration through the shared interface:
-
-```python
-# Column._log_to_stream
-if self.cell is not None:
-    self.cell._log_to_stream(stream, path)
-
-
-# PreviewCell
-def _blueprint_views(self) -> tuple[View, ...]:
-    return self.views
-
-
-def _log_to_stream(self, stream: RecordingStream, path: str) -> None:
-    stream.log(path, TableColumnPreview(views=[view.blueprint_path() for view in self.views]))
+```text
+Before:                              After cloning Robot dashboard:
+Workspace                            Workspace
+  Robot dashboard                      Robot dashboard (original)
+    Robot positions                      Robot positions
+    Notes tabs                           Notes tabs
+      Setup                                Setup
+      Checklist                            Checklist
+  Walkthrough                          Robot dashboard (independent copy)
+                                         Robot positions
+                                         Notes tabs
+                                           Setup
+                                           Checklist
+                                       Walkthrough
 ```
 
-`TableBlueprint` gathers dependencies by calling `column.cell._blueprint_views()` for each configured cell.
-It retains its dictionary keyed by blueprint path so shared views are logged once, before column references.
-`Column` retains common column properties and delegates only the cell-specific configuration.
-The editing and card-layout restrictions on `FlagCell` remain validation responsibilities and are unchanged.
+The names may match initially, but every copied object must have a new identifier.
+Editing the copy's layout or view settings must leave the original unchanged.
+Both versions initially display the same recorded data.
 
-### Where these changes sit in Rerun
+### Verification and viewer recordings
 
-This is a simplified system-context diagram, not a complete map of Rerun.
-Solid arrows show information moving between parts of the program; dotted arrows show a request for datatype names.
-The highlighted boxes are the code changed in this assignment.
+The baseline focused Clippy check passed for `re_viewport_blueprint` and `re_context_menu`.
+The unchanged viewer is being built so both recordings can use the same source baseline and the same demo recording.
+The reproducible demo source is in the course workspace under `rerun_demos/container_clone_7923/make_demo.py`.
+Before/after recordings and final test results will be added when captured and verified.
 
-```mermaid
-flowchart TB
-    subgraph runtime[When a user runs Rerun]
-        APP["User program: records images, measurements, and other data"]
-        subgraph python[Python SDK: tools the user program calls]
-            BP["TableBlueprint and Column: organize table and card layouts"]
-            CELL["PARTS 2 AND 3: cell Strategy in _Cell and PreviewCell"]
-            CFG["Blueprint recording stream: saves or sends display instructions"]
-            BP -->|"Delegates extra settings and asks for required views"| CELL
-            CELL -->|"Writes cell-specific configuration"| CFG
-            BP -->|"Writes common settings and shared views once"| CFG
-        end
-        DELIVERY["Recording and delivery: files or live streams"]
-        subgraph viewer[Rust Viewer: displays recorded information]
-            STORE["Loaded data and blueprint settings"]
-            LAYOUT["Table and card display: follows blueprint instructions"]
-            UI["PART 4: DataTypeUi labels types in the data inspector"]
-            STORE -->|"Display configuration"| LAYOUT
-            STORE -->|"Column type information"| UI
-        end
-        APP -->|"Calls Python configuration API"| BP
-        APP -->|"Logs recorded data through an SDK"| DELIVERY
-        CFG -->|"Saved or transmitted blueprint settings"| DELIVERY
-        DELIVERY -->|"Loads or receives data and settings"| STORE
-    end
-    subgraph shared[Shared data utilities]
-        ARROW["Arrow DataType: existing datatype names through Display"]
-        TABLE["Text-table formatter: already uses Arrow datatype names"]
-        UI -.->|"Asks for non-nested names after Part 4"| ARROW
-        TABLE -.->|"Asks for names"| ARROW
-    end
-    subgraph development[Separate development tool: runs during code generation]
-        DOC["PART 4: documentation generator formats datatype descriptions"]
-        ATOMIC["Generator AtomicDataType: existing names through Display"]
-        OUTPUT["Generated Markdown documentation"]
-        DOC -.->|"Asks for atomic names"| ATOMIC
-        DOC -->|"Writes descriptions"| OUTPUT
-    end
-    classDef changed fill:#fff3c4,stroke:#9a6700,stroke-width:3px,color:#24292f
-    class CELL,UI,DOC changed
-```
-
-**Parts 2 and 3 are in the Python configuration layer.**
-They change how display instructions are assembled before they are saved or sent to the Viewer.
-They do not implement drawing in the Viewer; the preview cell supplies configuration that the existing Viewer understands.
-The real files are `rerun_py/rerun_sdk/rerun/blueprint/table.py` and `rerun_py/rerun_sdk/rerun/blueprint/_table_cells.py`.
-
-**Part 4 touches two separate consumers of datatype names.**
-`DataTypeUi` is in the Rust Viewer's data-inspection UI, while the documentation generator is a development tool, not something running each time the Viewer draws a frame.
-The real files are `crates/viewer_support/re_arrow_ui/src/datatype_ui.rs` and `crates/build/re_types_builder/src/codegen/docs/datatype_docs.rs`.
-Arrow's datatype model and the generator's logical datatype model are separate; the diagram therefore shows two naming providers.
-The text-table formatter is shown for comparison and was not changed by Part 4.
-
-There is no direct call from the Python cell Strategy to `DataTypeUi` or to the documentation generator.
-These are separate changes in the same project, rather than consecutive steps of one new feature.
-For class, describe the first as “preparing the display instructions” and the second as “asking the right object for a datatype label.”
-
-### Before and after who handles preview settings
-
-Before, the organizers knew the preview's special rules.
-After, the preview cell handles its own special rules through operations shared by all cell types.
-
-```mermaid
-flowchart TB
-    subgraph Before["BEFORE: organizers handle preview rules"]
-        BT["TableBlueprint<br/>Finds the preview's views"]
-        BC["Column<br/>Builds the preview's settings"]
-        BP["PreviewCell<br/>Holds the information"]
-        BT -->|"Reads views directly"| BP
-        BC -->|"Reads views directly"| BP
-    end
-    subgraph After["AFTER: the cell handles its own rules"]
-        AT["TableBlueprint<br/>Asks: Which views do you need?"]
-        AC["Column<br/>Asks: Write your extra settings"]
-        AP["PreviewCell<br/>Supplies its views<br/>Writes its preview settings"]
-        AT -->|"Asks the cell"| AP
-        AC -->|"Delegates to the cell"| AP
-    end
-```
-
-`TableBlueprint` still saves each shared view definition once.
-`Column` still writes common settings such as the column name and visibility.
-The diagram focuses on the preview case; the callers use the shared `_Cell` operations rather than requiring a preview-specific type check.
-
-### TV-screen analogy before and after
-
-Imagine each preview cell is a TV screen.
-A **view** defines a channel, such as “show the camera images.”
-The **preview settings** tell a particular screen which channel to use.
-These are display instructions, not a copy of the camera recording itself.
-
-| TV-screen analogy | Rerun connection |
-| --- | --- |
-| TV screen | A preview cell described by `PreviewCell`. |
-| Channel definition: what that channel shows | A `View`, such as a `Spatial2DView` configured to show camera images. |
-| A screen's channel selection | Preview settings referencing the view's blueprint path. |
-| Organizer coordinating channels needed across all screens | `TableBlueprint`. |
-| Organizer handling each screen's common settings | `Column`. |
-
-**Before the change:**
-
-1. `TableBlueprint` checks, “Is this a preview screen?” It reads the screen's stored views directly to find its channels.
-2. `TableBlueprint` saves each required channel definition once, even if several screens use it.
-3. `Column` writes common screen settings, such as its name and visibility.
-4. `Column` also checks, “Is this a preview screen?” It reads the views and writes the special setting, “This screen uses the camera channel.”
-5. `PreviewCell` mostly holds the view information while the organizers handle those special rules.
-
-**After the change:**
-
-1. `TableBlueprint` asks each screen, “Which channels do you need?”
-2. `PreviewCell` answers, “I need the camera channel,” by supplying its views through `_blueprint_views()`.
-3. `TableBlueprint` still saves each required channel definition once.
-4. `Column` still writes the common settings, then asks the screen, “Write your special settings.”
-5. `PreviewCell` writes, “This screen uses the camera channel,” through its own `_log_to_stream()` implementation.
-
-The screen shows the same picture afterward.
-The difference is that the organizers no longer implement the preview screen's special channel-setting rules: the screen handles those itself.
-That is the Strategy connection: callers use common operations, while the selected cell supplies the behavior.
-This is an analogy for the configuration code, not a description of a real TV implementation.
-
-### What is easier to change
-
-Preview serialization and the interpretation of preview view dependencies now live with `PreviewCell` rather than in two consumers.
-A cell implementation can supply configuration and view dependencies through the same interface without adding a concrete-type branch to either consumer.
-This is the Strategy relationship: the context delegates to the selected cell's implementation of shared operations.
-It applies Information Expert to preview behavior and lowers the consumers' coupling to the concrete preview type.
-
-### Validation
-
-The matching native Python SDK built successfully with `pixi run py-build`.
-All 16 tests passed with `.venv/bin/python -m pytest -q rerun_py/tests/unit/test_table_blueprint.py`.
-The focused Python formatting and Ruff checks pass, and `pixi run fast-lint` passed, including Python type checking and the generated-code consistency check.
-The added regression test uses a non-preview cell subclass with view dependencies and verifies that both layouts delegate to it while its shared view is logged once.
-Existing tests verify the saved components for preview and flag columns and shared-preview deduplication.
-
-Part 4 below documents the separate datatype-formatting refactoring associated with issue #11071.
+Planned tests cover nested layouts, fresh identifiers, preserved settings and active tabs, independent edits, and cloning the root or an empty container.
 
 ## Part 4 apply information expert to datatype naming
 
@@ -769,266 +566,22 @@ Local commit message: `A8-GRASP: Refactor DataTypeUi to apply Information Expert
 
 ## Part 5 GoF and GRASP
 
-GRASP principles guide where responsibilities should belong, while GoF patterns provide named, reusable structures for carrying out those decisions.
-In Rerun's table blueprint code, Information Expert points to `PreviewCell` as the owner of preview-specific configuration because it already holds the embedded views; Low Coupling suggests that `Column` and `TableBlueprint` should use a common cell interface instead of checking for a concrete preview type.
-The Strategy pattern implements those decisions through `_Cell._log_to_stream()` and `_Cell._blueprint_views()`, with `PreviewCell` supplying its behavior and ordinary cells inheriting empty defaults.
-`Column` delegates cell-specific logging, while `TableBlueprint` retains cross-layout view deduplication because it has information about all layouts.
-This example shows how GRASP identifies the appropriate owners of the work and GoF supplies a concrete collaboration between those owners.
+GRASP helps assign responsibilities, while GoF patterns provide reusable structures for solving design problems.
+For container cloning, Information Expert places copying rules with the blueprint objects that know their settings, and Low Coupling keeps those rules out of the context menu.
+Prototype supplies the creation mechanism: use a configured container as the model for a new, independent hierarchy instead of making the menu rebuild it.
+The separate Part 4 Information Expert refactoring delegates datatype names to the existing datatype implementations.
 
 ## Part 6 class presentation and question preparation
 
-### Presentation setup
-
-This script is written for classmates who have not used Rerun and do not know Rust or machine learning.
-The spoken text is about four minutes at a comfortable pace; rehearse it once and keep the screen changes brief to stay under five minutes.
-The question preparation below is separate from the spoken script.
-
-Use the Markdown page and Git diffs while presenting.
-This page is the assignment wiki page; the implementation commits are on the fork branch `a8-design-patterns`.
-Keep the Part 1 Composite diagram and the two implementation diffs ready in separate tabs or terminal views.
-No slides are needed.
-
-### Spoken script
-
-**Opening and project context, about 25 seconds**
-
-“Rerun lets people inspect recorded information, such as images and measurements, and see how it changes over time.
-Think of it as a playback tool for information produced by another program.
-For this assignment, I examined how its objects divide up their work.
-You do not need to know machine learning or Rust to understand the changes.”
-
-**Show the Part 1 Composite diagram, about 35 seconds**
-
-“One existing pattern is Composite.
-A sink is a destination for recorded information, such as a file or a live viewer.
-`MultiSink` groups several destinations together.
-The program sends one message to the group, and the group sends a copy to each destination.
-It is like a print service handling several printers for you.
-Composite lets the recording code treat the group like one destination, without managing each destination itself.”
-
-**Show the Part 3 diff in `table.py`, about 70 seconds**
-
-“My first change concerns table cells.
-A cell can show a link, a flag, or a preview containing a small view of a recording.
-A blueprint is the saved set of instructions describing how the table should look.
-Previously, two callers checked whether a cell was specifically a preview.
-One wrote its preview settings, and the other extracted the views it needed.
-That worked, but knowledge about previews was spread across both callers.
-
-I changed them to ask the selected cell to handle its special settings and identify its required views.
-The preview cell now owns the preview-specific work.
-Other cells use default behavior when they have nothing extra to provide.
-This is Strategy: the caller uses common operations, and the selected object supplies the behavior.
-The table still makes sure shared views are written only once.
-The visible result should stay the same; preview-specific changes are now easier to make in one place.”
-
-**Show the Part 4 diff and corrected label, about 50 seconds**
-
-“The second change applies Information Expert: give work to the object that already has the relevant information.
-The screen code and documentation generator each maintained a list of datatype names, even though datatype objects already knew their names.
-I removed those extra lists and asked the datatype objects to describe themselves.
-
-There is a small visible correction.
-The screen previously labeled both `Binary` and `LargeBinary` as `Binary`.
-It now shows the specific name, matching the table formatter.
-This changes the label, not the stored data.
-It addresses duplicated primitive naming in issue 11071, but does not complete every formatting request in that issue.”
-
-**Explain validation and finish, about 60 seconds**
-
-“The first change passed 16 table-blueprint tests.
-Some saved a real configuration file and read it back.
-A new test used a different kind of cell to check that the callers actually delegated through the common interface.
-It also checked that a view shared by two layouts was written once.
-
-The second change passed all 35 tests in the affected Rust crates.
-One compared screen labels with table formatting; image tests checked appearance.
-I reviewed the expected label change before updating its reference image.
-Code checks and generated-output checks passed too.
-These results cover the affected parts, not every feature in Rerun.
-
-GRASP helped decide who should own the work, and Strategy gave the first change its structure.
-Both changes reduce duplicated knowledge, making future changes easier to keep consistent.”
-
-### What to show on screen
-
-1. Show the Composite diagram in Part 1 and point to `MultiSink`, its shared `LogSink` interface, and its child destinations.
-2. Show the Part 3 `table.py` diff and point to the removed preview type check and the new `self.cell._log_to_stream(...)` call.
-3. Show `_table_cells.py` and point to `PreviewCell`'s two methods so the class sees where the work moved.
-4. Show the Part 4 diff: the deleted name lookup and the call to `non_nested.to_string()`.
-5. Show the corrected `LargeBinary` snapshot if time permits, then state the test results.
-
-Use these commands from the repository root to prepare the local diffs:
-
-```sh
-git show fb7f743252 -- rerun_py/rerun_sdk/rerun/blueprint/table.py rerun_py/rerun_sdk/rerun/blueprint/_table_cells.py
-git show c51f3bc978 -- crates/viewer_support/re_arrow_ui/src/datatype_ui.rs crates/build/re_types_builder/src/codegen/docs/datatype_docs.rs
-```
-
-### Plain-language glossary
-
-| Term | Meaning for this presentation |
-| --- | --- |
-| Sink | A destination receiving recorded messages, such as a file or viewer. |
-| Blueprint | Instructions describing a display's layout and settings. |
-| SDK | A collection of tools another program uses to communicate with Rerun. |
-| Interface | A shared set of operations that different objects agree to provide. |
-| Delegation | Asking another object to perform work it owns. |
-| Refactoring | Changing the organization of code while preserving its intended behavior. |
-| Serialization | Turning objects and settings into information that can be saved or sent. |
-| Mock | A test substitute that records which operations were requested, without doing the real work. |
-| Regression test | A test that catches a mistake returning or a desired behavior being lost. |
-| Snapshot test | A comparison of current output with a previously reviewed reference, often an image. |
-| Rust | The programming language used for the second change; the first change is Python. |
-| Datatype | A description of what a value represents and how it is stored, such as a number or text. |
-
-### Questions about what the changes fix
-
-**Was the preview feature broken before?**
-
-No observed preview runtime bug motivated this change.
-The existing feature worked, but two callers owned preview-specific knowledge.
-The fix is to move that behavior into the preview cell and have the callers delegate through the common cell interface.
-That is a design improvement, not a new preview feature or a measured speed improvement.
-
-**What exactly is easier to change now?**
-
-For preview cells, their extra saved settings and their view dependencies are defined with the cell rather than implemented in two callers.
-The common caller operations also allow another internal cell implementation to supply behavior without a new preview-specific branch.
-This does not promise that users can add arbitrary new Viewer renderers; the Viewer still supports particular cell kinds.
-For datatype names, the screen and documentation generator no longer need their own primitive lookup lists.
-
-**Why does the table still handle shared views?**
-
-A single cell knows its own views, but the table knows about all of its layouts and columns.
-Only the table has the complete picture needed to identify a view shared by several cells or layouts.
-It therefore keeps that coordination responsibility and writes the shared view once.
-Moving every task into the cell would give it responsibilities it lacks the information to perform.
-
-**Why is this Strategy and not just moving functions around?**
-
-`Column` uses an object selected through its `cell` setting and asks it to perform common operations.
-The preview implementation supplies preview behavior, while the other implementations inherit empty defaults for extra settings and views.
-The caller uses the same operations regardless of the selected implementation.
-That combination of a context, a common behavioral interface, and interchangeable implementations is the Strategy structure.
-
-**What did the datatype change actually fix?**
-
-It removed duplicate responsibility for deciding primitive names.
-For non-nested types, the screen and table formatter now both use Arrow's existing datatype names.
-It also stopped hiding the distinction between ordinary and large-offset text and binary types in the screen labels.
-The documentation generator delegates atomic names to its own datatype model, which already derives a display implementation.
-
-**Does LargeBinary mean the data is larger or faster now?**
-
-No.
-The type already existed before the change.
-`LargeBinary` uses wider offsets to locate byte sequences, allowing a larger total range than ordinary `Binary`; the label now tells the truth about the existing type.
-We did not convert data, enlarge files, or measure a performance improvement.
-
-**Did you fix all of issue 11071?**
-
-No.
-This is a focused contribution toward that issue's duplicated primitive naming.
-Nested-type presentation and broader syntax-highlighting changes remain outside this commit.
-I would not claim that the commit closes the entire issue.
-
-### Questions about the tests
-
-**What did the 16 Python tests check?**
-
-The table-blueprint suite checked saved layout and column components, preview view references, shared-view logging, root settings, configuration validation, and the new delegation behavior.
-The saved-file tests created a real blueprint file and read its components back; they did not simply compare function names.
-The new delegation test used a recording-stream mock to observe the calls made by the Python code.
-Together these tests checked both real saved output and the particular object collaboration introduced by the refactoring.
-
-**How does the new test prove the old preview check is gone?**
-
-Its test cell inherits from a link cell, not from `PreviewCell`, and supplies view dependencies and its own logging behavior.
-The blueprint places it in both table and card layouts.
-The test expects its behavior to be called at both layout paths and its shared view to be logged once.
-The old code would ignore that behavior because its branches only recognized `PreviewCell`.
-The test exercises the internal interface; it does not introduce a new public cell kind.
-
-**What did the 35 Rust tests check?**
-
-These were the existing tests for the two affected crates, plus the new naming regression test.
-They included code-generator parsing and documentation behavior, text-formatting snapshots, and UI image comparisons.
-The new regression test compared the screen label with the table formatter's result for seven representative datatypes, including both ordinary and large-offset text and binary types and a timestamp.
-It checks agreement between two actual consumers, rather than maintaining another hand-written expected-name list.
-
-**Why did the image tests initially fail?**
-
-First, the reference images had not been downloaded: the checkout contained Git LFS pointer files instead of PNG image data.
-After fetching the real images, one reference differed because the intended label became `LargeBinary`.
-I visually compared the old and new images, confirmed that label correction, updated that single reference, and reran the tests.
-All 35 tests then passed.
-
-**Is updating a reference image just making a failing test pass?**
-
-It would be if done without checking why the output changed.
-Here the change was intentional, the independent label test required agreement with table formatting, and visual inspection confirmed the expected correction without unrelated layout changes.
-Only the affected reference was updated.
-A changed reference should be reviewed as part of the implementation, not treated as automatic approval of whatever the program produced.
-
-**What do Clippy and formatting checks prove?**
-
-Clippy checks Rust code for common mistakes and suspicious or unnecessarily complicated patterns.
-Formatting checks keep source code consistent and readable; they do not establish that the behavior is correct.
-The generated-output check confirmed that the documentation refactoring produced the same generated files.
-Those checks complement the behavior tests rather than replace them.
-
-**Why did a small Python change require a long build?**
-
-The Python code communicates with native components compiled from Rust.
-The checkout did not have matching native bindings installed, and the separately installed package was an older version.
-Building the matching SDK prepared the environment so the tests could exercise the real saved-file behavior.
-The build compiled many existing dependencies; that duration was not a measurement of the new code's runtime speed.
-
-**Do 51 passing tests prove the entire project works?**
-
-No.
-The 16 and 35 counts refer to the affected suites, not all tests in the repository.
-They provide evidence for output compatibility, delegation, naming consistency, and the tested UI appearance.
-They cannot cover every dataset, operating system, or interaction, and no benchmark established a speed improvement.
-
-### Questions about the assignment and contribution
-
-**Why are there two implementation commits?**
-
-Parts 2 and 3 require a GoF pattern implementation, while Part 4 requires a separate GRASP refactoring.
-The Strategy commit is `fb7f743252`; the Information Expert commit is `c51f3bc978`.
-Keeping them separate lets each change be reviewed and graded independently.
-
-**Was the glTF mesh issue fixed too?**
-
-No.
-It was investigated as a candidate, but the approved implementation was the table-cell Strategy.
-The glTF investigation found that loading the sample from its filesystem path worked while loading only its bytes failed to resolve external resources.
-That investigation did not become a code change in this assignment.
-
-**Has this been submitted to Rerun?**
-
-No upstream PR has been opened.
-The assignment commits were pushed to the fork branch `a8-design-patterns` with user authorization.
-Pushing that branch does not submit or merge a change into upstream Rerun.
-The assignment page is hosted in the fork wiki; submitting an upstream PR would be a separate action.
-
-### If time is running short
-
-Keep the Composite explanation, show the Strategy diff, and finish with: “The preview behavior now lives with the preview cell, so it is easier to change without editing the callers.”
-Mention the separate Information Expert change and the test counts briefly if time allows.
-Leave the detailed test discussion and issue-scope caveats for questions.
+The earlier table-cell presentation is retired because that implementation was reverted.
+The replacement presentation and questions will be based on the verified container-cloning implementation and viewer recordings.
 
 ## Review status
 
-Parts 1 and 2 are drafted.
-Part 3 is implemented and its focused tests pass.
-Local implementation commit message: `A8: Apply Strategy to Column`.
-Part 4 is implemented and its affected-crate tests pass.
-Part 5 is drafted for review.
-Part 6 includes a spoken script targeting four minutes and separate question-preparation notes.
-The presentation still needs a personal rehearsal to confirm delivery under five minutes.
+Parts 2 and 3 now concern issue #7923 and Prototype for container hierarchies.
+Implementation, tests, and before/after recordings are in progress.
+Part 4 remains the separate Information Expert refactoring documented above.
+No PR has been requested or opened.
 
 ## AI use log
 
@@ -1054,3 +607,5 @@ The presentation still needs a personal rehearsal to confirm delivery under five
 | 2026-10-16 | OpenAI Codex | Added before-and-after Rust code for both Part 4 naming changes, with plain-language explanations and a link to the implementation commit. | Extracted the UI branch and removed lookup functions directly from commit c51f3bc978 and its parent; checked the replacement documentation branch against the commit. No implementation changes. |
 | 2026-10-16 | OpenAI Codex | Explained Observer’s role, table and column responsibilities, the Strategy before-and-after behavior using Minecraft, and the Part 4 Rust code. Clarified that non_nested is a match binding, datatype descriptions are separate from recorded values, and to_string produces a UI label rather than a cross-language data representation. Updated submission materials and synchronized the repository documentation with the wiki. | Checked explanations against both implementation commits and existing datatype naming code. Verified the wiki contains Parts 1–6 and six Mermaid diagrams, retained the two distinct code commits, and checked that diagram source is included under docs. No implementation code changed; previously passing results remain 16 Python tests and 35 Rust tests. |
 | 2026-10-16 | OpenAI Codex | Replaced the Part 3 responsibility chart with the simpler before-and-after graph, replaced the Minecraft analogy with the TV-screen analogy, and included the view/channel connection and both workflows. | Checked that TableBlueprint retains shared-view definitions, Column retains common settings, and PreviewCell supplies dependencies and writes its extra configuration after delegation. |
+
+| 2026-10-16 | OpenAI Codex | Investigated replacement issues, reviewed #7923, renamed the local branch, and began a Prototype implementation for cloning container hierarchies. Replaced the abandoned table-cell proposal in Parts 2, 3, and 5 and retired its presentation. Created a reproducible viewer demo for before/after recording. | Verified #7923 is open and unassigned with zero issue comments, inspected existing view duplication and container identity/reference behavior, and passed baseline Clippy for the two affected crates. Implementation and recordings are in progress; no PR opened. |
