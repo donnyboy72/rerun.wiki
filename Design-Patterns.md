@@ -335,7 +335,7 @@ classDiagram
         +id: ContainerId
         +contents: Vec~Contents~
         +active_tab: Option~Contents~
-        +duplicate(id: ContainerId, duplicate_child: FnMut) Option~ContainerBlueprint~
+        -duplicate(id: ContainerId, duplicate_child: FnMut) Option~ContainerBlueprint~
     }
     class ViewBlueprint {
         +id: ViewId
@@ -404,10 +404,11 @@ fn process_container(&self, ctx: &ContextMenuContext<'_>, container_id: &Contain
 }
 ```
 
-The concrete Prototype operation is owned by `ContainerBlueprint`:
+The concrete Prototype operation is a private helper owned by `ContainerBlueprint`:
+Only `ViewportBlueprint::duplicate_container()` is exposed to the context-menu crate.
 
 ```rust
-pub fn duplicate(
+fn duplicate(
     &self,
     id: ContainerId,
     mut duplicate_child: impl FnMut(Contents) -> Option<Contents>,
@@ -437,11 +438,32 @@ pub fn duplicate(
 In plain language: copy the settings, replace every child with its own copy, and point the active tab at the corresponding copied child.
 `ViewportBlueprint::duplicate_container_tree()` supplies the recursive callback: containers repeat this operation, while views reuse `ViewBlueprint::duplicate()` to retain their stored properties and entity overrides.
 
+Before traversing the hierarchy, the command snapshots the current working layout with `ContainerBlueprint::from_egui_tiles_container()`.
+Saving and cloning share the same internal tile-to-blueprint mapping, including newly added containers and temporary single-view tab wrappers.
+Names are retained from the stored container model; layout kind, children, proportions, visibility, and active tabs come from the current tree.
 The whole subtree is constructed before insertion, so a missing descendant does not leave a partly inserted copy.
 Insertion is queued as `ViewportCommand::DuplicateContainer` and applied at the end of the frame, matching Rerun's existing layout-edit workflow.
 A normal copy is placed immediately after the original in the same parent.
 Copying the root creates a new tab container holding the original and its copy.
 The copy is activated when necessary so it is visible inside a tab parent.
+
+### Review follow-up: command ordering and helper visibility
+
+The original implementation commit is `84b6da8994`.
+The separate local review follow-up, `1a2677e0da` (`fix: clone the current queued viewport layout`), fixes command ordering and broadens regression coverage; neither source commit has been pushed.
+
+**Rule:** Clone includes earlier layout commands in the same queue and excludes later commands.
+For example, changing a dashboard from Grid to Horizontal and then cloning it produces a Horizontal copy.
+Cloning it first and then changing the original to Horizontal leaves the copy as Grid.
+
+A regression test reproduced the original defect before the fix: the original became Horizontal, but its copy stayed Grid.
+The cause was two representations of the layout: earlier commands updated the working tree, while cloning still read the older container map.
+The fix builds an in-memory snapshot from the working tree when the Clone command executes, without saving or reloading the database midway through processing.
+Recursive copying then uses that snapshot.
+
+The container-level `duplicate()` helper is now private because it only serves this implementation.
+The menu-facing `ViewportBlueprint::duplicate_container()` remains public.
+This changes visibility, not the Prototype responsibilities or normal menu behavior.
 
 ### Where the change sits in the program
 
@@ -450,7 +472,8 @@ flowchart LR
     User[User right-clicks a container] --> Menu[Viewer context menu: CloneContentsAction]
     Menu --> Model[ViewportBlueprint: request and coordinate copy]
     Model --> Queue[ViewportCommand: DuplicateContainer]
-    Queue --> Copy[End of frame: copy the entire subtree]
+    Queue --> Snapshot[At this command: snapshot the current working layout]
+    Snapshot --> Copy[Copy the entire subtree from that snapshot]
     Copy --> Container[ContainerBlueprint.duplicate: settings and child references]
     Copy --> View[Existing ViewBlueprint.duplicate: view settings and overrides]
     Container --> Store[Blueprint store: viewer configuration]
@@ -514,13 +537,18 @@ Users can also reuse a configured dashboard without manually rebuilding its hier
 
 ### Validation
 
-- All 13 tests passed across `re_viewport_blueprint` and `re_context_menu`, using `cargo nextest run --all-features --no-fail-fast`.
-- Four new regression tests cover nested independent copies, root cloning, unknown containers, and missing descendants.
+- All 21 tests passed across `re_viewport_blueprint` and `re_context_menu`, using `cargo nextest run --all-features --no-fail-fast`.
+- Twelve cloning regression tests now cover the original four scenarios plus eight review-follow-up scenarios: queue order, moved children, sizing and tab changes, newly added views and containers, every parent layout, independent view overrides, and replaced trees with temporary tabs.
 - The nested test checks all four container kinds, an empty hidden container, fresh identifiers, names, visibility, row and column shares, grid column count, remapped active tabs, view origins, entity filters, title-bar settings, and copied stored entity overrides.
 - A persisted rename and visibility change on the copied container leaves the original unchanged.
+- Changing a copied view's stored visibility override, then saving and reloading, leaves the original override unchanged.
+- Insertion between siblings is tested in Tabs, Horizontal, Vertical, and Grid parents, preserving unaffected siblings' order and applicable sizing settings.
+- The stale-layout regression failed before the fix and passes afterward.
 - Clippy passed for both affected crates with all targets and features, without warnings.
 - Rust formatting passed, and the modified development viewer built successfully.
 - Manual viewer verification confirmed the new menu action, copied nested tabs, independent container and view names, and the unchanged original.
+- The rebuilt review-follow-up viewer was checked again on October 18: nested cloning and independent container renaming still work.
+  The original before/after videos are retained as evidence of the unchanged normal behavior.
 - The complete final fast-lint run passed, covering code generation, repository conventions, Rust formatting, Python formatting and typing, spelling, file sizes, and notebook cleanliness.
   Final lint review corrected the new test's iterator style and a short-hash spelling false positive; the file-size check also passed after staging the renamed source file.
 
@@ -723,8 +751,9 @@ In the after recording, I clone the whole dashboard and rename the copied group 
 The original names stay unchanged.
 The two dashboards initially show the same recorded data; what I copied was the arrangement and display settings.
 
-The focused test suites passed all 13 tests.
-The new tests check independent identifiers, nested layouts, settings, selected tabs, stored overrides, and safe handling of missing objects.
+The focused test suites now pass all 21 tests.
+The tests check independent identifiers, nested layouts, settings, selected tabs, stored overrides, and safe handling of missing objects.
+Additional tests check command ordering, new layout objects, every parent layout, and independent edits to copied view settings.
 I also built and operated the viewer to check the real menu behavior.
 
 What is now easier to change is the copying behavior: those rules live in the blueprint model, so the menu does not need to understand every layout setting.
@@ -757,6 +786,15 @@ They do not prove that every platform or every possible viewer interaction works
 The subtree is constructed before insertion.
 If a child cannot be copied, the operation does not insert a partial copied hierarchy.
 
+**What if a layout edit and Clone happen in the same screen update?**
+The commands run in order.
+Clone snapshots the working layout at its position in the queue, so earlier edits are included and later edits do not change the copy.
+A regression test reproduced the older-layout defect before this fix.
+
+**Why is the copying helper private now?**
+It is an internal step used by the viewport blueprint, rather than an operation other crates need to call directly.
+The context menu still uses the public `duplicate_container()` method.
+
 **Can you clone the top-level container?**
 Yes.
 The implementation places the original and its copy inside a new tab container.
@@ -775,6 +813,7 @@ It is a tested local implementation, and no PR has been opened.
 Parts 2 and 3 now document the implemented Prototype operation for issue #7923.
 The code is committed locally on `fix-7923-clone-view-containers`; the wiki contains the before/after recordings.
 Part 4 remains the separate Information Expert refactoring, commit `c51f3bc97829fce3f04125f94b6c098cb6c9a78f`, on the preserved assignment branch.
+The review follow-up is committed locally as `1a2677e0da`.
 The new source branch has not been pushed, and no PR has been opened.
 
 ## AI use log
@@ -805,3 +844,6 @@ The new source branch has not been pushed, and no PR has been opened.
 | 2026-10-16 | OpenAI Codex | Investigated replacement issues, reviewed #7923, renamed the local branch, and began a Prototype implementation for cloning container hierarchies. Replaced the abandoned table-cell proposal in Parts 2, 3, and 5 and retired its presentation. Created a reproducible viewer demo for before/after recording. | Verified #7923 is open and unassigned with zero issue comments, inspected existing view duplication and container identity/reference behavior, and passed baseline Clippy for the two affected crates. Implementation and recordings are in progress; no PR opened. |
 
 | 2026-10-16 | OpenAI Codex | Implemented Prototype for container hierarchies, added the Clone menu action and four regression tests, recorded actual before/after source-built viewers, and updated the wiki, diagrams, comparison, and presentation notes. | All 13 affected tests passed; all-target/all-feature Clippy passed without warnings; Rust formatting and the development viewer build passed. Verified container and view renaming in the copy leaves original names unchanged. The final complete fast-lint run passed after correcting iterator style, a short-hash spelling false positive, and staging the rename. Source implementation committed locally as 84b6da8994; no source push or PR. |
+
+| 2026-10-18 | OpenAI Codex, independent review agent | Independently reviewed the container-cloning implementation for correctness, unnecessary complexity, test coverage, and Prototype assignment fit. | Review was read-only. Identified a queued-layout consistency concern and recommended non-tab-parent and independent-view-override tests; did not claim a reproduced UI failure or post anything upstream. |
+| 2026-10-18 | OpenAI Codex | Implemented the review follow-up: snapshot the working tree at the Clone command, share the tile mapping with persistence, make the container-copy helper private, and add eight regression tests. Updated documentation, diagrams, and presentation questions. | First reproduced Grid versus Horizontal failure on the old implementation; all 21 affected tests now pass. All-target/all-feature Clippy, Rust formatting, full fast-lint, and the development viewer build passed. Verified nested cloning and independent renaming in the rebuilt viewer and retained the existing recordings. Committed the follow-up locally as `1a2677e0da`. Changes remain local except the authorized wiki publication; no source push or PR. |
