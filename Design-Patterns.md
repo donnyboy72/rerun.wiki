@@ -292,7 +292,9 @@ The public tuple conversion API restricts which sinks can be combined through `M
 
 **Selected issue:** [#7923: Add clone for view containers](https://github.com/rerun-io/rerun/issues/7923).
 **Implementation branch:** `fix-7923-clone-view-containers`.
-**Implementation commit:** `84b6da8994` — `A8: Apply Prototype to ContainerBlueprint` (local; the source branch has not been pushed).
+**Implementation commit:** [84b6da8994](https://github.com/donnyboy72/rerun/commit/84b6da89946a7826625f038fd3c805622d9a3c92) — `A8: Apply Prototype to ContainerBlueprint`.
+**Final review fixes:** [1a2677e0da](https://github.com/donnyboy72/rerun/commit/1a2677e0da461965ff7c910c4ae3cd8fed13411a).
+Both commits are published on the fork branch; no PR has been opened.
 This replaces the abandoned table-cell Strategy proposal; that implementation was reverted on `a8-design-patterns`.
 
 ### What problem exists today
@@ -360,9 +362,9 @@ The proposal supplies this missing responsibility in the model and avoids introd
 
 ## Part 3 implement container cloning
 
-**Implemented and verified locally.**
+**Implemented, verified, and published to the fork.**
 Commit: `84b6da8994` — `A8: Apply Prototype to ContainerBlueprint`.
-No PR was opened, and the source branch has not been pushed.
+The source branch is published to the fork; no PR was opened.
 The original assignment branch `a8-design-patterns` remains available with the separate Part 4 commit.
 
 ### Before
@@ -450,7 +452,8 @@ The copy is activated when necessary so it is visible inside a tab parent.
 ### Review follow-up: command ordering and helper visibility
 
 The original implementation commit is `84b6da8994`.
-The separate local review follow-up, `1a2677e0da` (`fix: clone the current queued viewport layout`), fixes command ordering and broadens regression coverage; neither source commit has been pushed.
+The separate [review follow-up](https://github.com/donnyboy72/rerun/commit/1a2677e0da461965ff7c910c4ae3cd8fed13411a), `1a2677e0da` (`fix: clone the current queued viewport layout`), fixes command ordering and broadens regression coverage.
+Both source commits are now published to the fork.
 
 **Rule:** Clone includes earlier layout commands in the same queue and excludes later commands.
 For example, changing a dashboard from Grid to Horizontal and then cloning it produces a Horizontal copy.
@@ -806,15 +809,16 @@ That limitation is stated in Part 2.
 
 **Has Rerun accepted it?**
 No.
-It is a tested local implementation, and no PR has been opened.
+It is a tested implementation published to my fork, and no PR has been opened.
 
 ## Review status
 
 Parts 2 and 3 now document the implemented Prototype operation for issue #7923.
-The code is committed locally on `fix-7923-clone-view-containers`; the wiki contains the before/after recordings.
+The code is published on [fix-7923-clone-view-containers](https://github.com/donnyboy72/rerun/tree/fix-7923-clone-view-containers); the wiki contains the before/after recordings.
 Part 4 remains the separate Information Expert refactoring, commit `c51f3bc97829fce3f04125f94b6c098cb6c9a78f`, on the preserved assignment branch.
-The review follow-up is committed locally as `1a2677e0da`.
-The new source branch has not been pushed, and no PR has been opened.
+The published review follow-up is `1a2677e0da`.
+[Diagram sources and documentation](https://github.com/donnyboy72/rerun/tree/fix-7923-clone-view-containers/docs) are committed on the same branch.
+No PR has been opened.
 
 ## AI use log
 
@@ -847,3 +851,5 @@ The new source branch has not been pushed, and no PR has been opened.
 
 | 2026-10-18 | OpenAI Codex, independent review agent | Independently reviewed the container-cloning implementation for correctness, unnecessary complexity, test coverage, and Prototype assignment fit. | Review was read-only. Identified a queued-layout consistency concern and recommended non-tab-parent and independent-view-override tests; did not claim a reproduced UI failure or post anything upstream. |
 | 2026-10-18 | OpenAI Codex | Implemented the review follow-up: snapshot the working tree at the Clone command, share the tile mapping with persistence, make the container-copy helper private, and add eight regression tests. Updated documentation, diagrams, and presentation questions. | First reproduced Grid versus Horizontal failure on the old implementation; all 21 affected tests now pass. All-target/all-feature Clippy, Rust formatting, full fast-lint, and the development viewer build passed. Verified nested cloning and independent renaming in the rebuilt viewer and retained the existing recordings. Committed the follow-up locally as `1a2677e0da`. Changes remain local except the authorized wiki publication; no source push or PR. |
+
+| 2026-10-19 | OpenAI Codex | Published the completed container-cloning branch to the student fork after explicit authorization, verified the implementation and final-fix commit URLs, and updated wiki publication status and submission links. | Verified origin is donnyboy72/rerun, pushed only fix-7923-clone-view-containers to that fork, and confirmed both commits are accessible through GitHub. Existing tests and checks were unchanged. No PR was opened and nothing was pushed to rerun-io/rerun. |
