@@ -1,0 +1,342 @@
+# Security Analysis
+
+This analysis examines a developer running the native Rerun Viewer, receiving SDK streams, opening local or downloaded recordings and models, and optionally using the web Viewer.
+The main concern is that data and executable code enter through different trust boundaries but can ultimately consume the same workstation's resources and privileges.
+The first proposed control is a loopback default for the local recording server, with explicit opt-in for remote streaming.
+
+**Review status, October 22, 2026:** analysis draft for student review; no security control has been implemented, no tests of a control have been run, and this is not a completed submission.
+Only the wiki is authorized for a commit at this stage.
+Diagram sources and the generated SBOM are prepared under the project’s `docs/` directory but remain uncommitted pending review.
+No public deployment was tested and no upstream PR or issue was opened.
+
+## Scope and evidence
+
+Code baseline: [`1a2677e0da461965ff7c910c4ae3cd8fed13411a`](https://github.com/donnyboy72/rerun/tree/1a2677e0da461965ff7c910c4ae3cd8fed13411a).
+Source links below use that immutable baseline; historical fixes use their own commits.
+The existing [Requirements and Use Cases](Requirements-and-Use-Cases) supplies Log Time Aware Data, Save Recording File, and Explore Recording Over Time.
+This analysis expands those with Receive Live Recording, Import External Model, and Build and Install Rerun.
+
+Assets are recording confidentiality and integrity, Viewer availability, workstation files and credentials, and release artifact integrity.
+Attacker roles are a network peer able to reach the proxy, a supplier of an untrusted model, and someone able to place or replace an importer in a searched `PATH` directory.
+A remote Internet attacker is not assumed to have access through a firewall, and a malicious recording alone is not assumed to install an executable.
+Rerun Cloud account isolation and its hosted backend are outside this deployment scope.
+
+All OWASP mappings use [OWASP Top 10 **2021**](https://owasp.org/Top10/2021/), matching the assignment's A06 and A08 names.
+Likelihood ratings are qualitative for this scenario, not measured exploit probabilities.
+
+## Part 1 Misuse case diagram
+
+```mermaid
+flowchart LR
+    developer[Developer or analyst]
+    attacker[Attacker: reachable peer or malicious supplier]
+    maintainer[Maintainer]
+    subgraph Rerun and build workflow
+        log([Log time aware data])
+        save([Save recording file])
+        explore([Explore recording over time])
+        live([Receive live recording])
+        import([Import external model])
+        build([Build and install Rerun])
+        steal([MC1 Read or inject recording data])
+        exhaust([MC2 Exhaust resources through model parsing])
+        execute([MC3 Execute an untrusted importer])
+        supply([MC4 Substitute a build dependency or artifact])
+        local[Loopback default and explicit remote access]
+        budget[Parser limits and isolation]
+        approve[Explicit trusted importer registration]
+        attest[Verified build provenance]
+    end
+    developer --> log
+    developer --> save
+    developer --> explore
+    developer --> live
+    developer --> import
+    maintainer --> build
+    attacker --> steal
+    attacker --> exhaust
+    attacker --> execute
+    attacker --> supply
+    steal -->|threatens| live
+    steal -->|threatens| log
+    exhaust -->|threatens| explore
+    exhaust -->|threatens| import
+    execute -->|threatens| import
+    supply -->|threatens| build
+    local -->|mitigates| steal
+    budget -->|mitigates| exhaust
+    approve -->|mitigates| execute
+    attest -->|mitigates| supply
+```
+
+Controls in this diagram are proposals, not claims that they are implemented.
+Editable source is prepared as `docs/security-misuse-cases.mmd`; its repository link becomes available after the documentation artifact commit is approved.
+
+## Part 2 Fully dressed misuse cases
+
+### MC1 Read or inject recording data through a reachable proxy
+
+**Attacker and goal:** a peer on a reachable network wants to obtain private recording data or add observations that the analyst did not authorize.
+
+**Preconditions:** the recording proxy is listening on a reachable interface; firewall and network routing permit the connection; the attacker can speak the proxy protocol.
+There must be recording data available for the read consequence.
+The attacker need not be a web page: browser CORS restrictions do not authenticate a native client.
+
+**Attack scenario:**
+
+1. The developer starts a Viewer with its recording proxy and logs data from an SDK.
+2. The attacker connects to the proxy through an exposed interface.
+3. The attacker requests the recording stream or submits structurally valid log messages.
+4. The proxy subscribes the reader or accepts the messages without a per-client identity decision in these handlers.
+5. The attacker receives available recording data, or the analyst receives attacker-supplied observations.
+
+**Intervention points:** at step 1, the CLI listener owner should default this local workflow to loopback; at step 2, a firewall or explicit authenticated remote gateway can reject the peer; at steps 3–4, server-side read/write authorization should distinguish permitted producers and consumers.
+The server owns authorization because the client SDK is controlled by the requester.
+
+**Consequence:** confidentiality loss for read access, integrity loss for injected data, and possible availability loss from excess traffic.
+This does not imply arbitrary code execution or access to every workstation file.
+
+**Evidence:** [CLI bind default](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/top/rerun/src/commands/entrypoint.rs#L159), [proxy registration](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/data_flow/re_grpc_server/src/lib.rs#L425), and [write/read handlers](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/data_flow/re_grpc_server/src/lib.rs#L1348).
+These support a conditional architectural exposure; no connection to anyone else's server was attempted.
+
+### MC2 Exhaust resources while an analyst opens a COLLADA model
+
+**Attacker and goal:** a model supplier wants to occupy a parsing thread and interrupt analysis.
+
+**Preconditions:** the Viewer build supports COLLADA import; the affected `quick-xml` 0.36.2 path is present; the analyst opens or otherwise loads the supplied model.
+This local scenario requires user interaction, unlike some server deployments described in the advisory.
+
+**Attack scenario:**
+
+1. The attacker supplies an XML model containing an unusually large number of attributes on a start tag.
+2. The analyst opens the model through the normal import workflow.
+3. Rerun's COLLADA loader passes the model to `dae_parser::Document::from_reader`.
+4. `dae-parser` constructs a `minidom-14` element tree; attribute iteration reaches `quick-xml`'s default duplicate-name checking.
+5. Attribute processing consumes excessive CPU and delays completion of the import.
+
+**Intervention points:** at step 2, an importer can enforce conservative input and concurrency budgets; before step 4, use a dependency chain containing the fixed parser; at steps 3–5, process isolation with enforceable CPU and memory limits can contain the effect.
+A timeout waiting on I/O alone cannot interrupt a CPU-bound parser loop.
+Parser-level complexity control belongs in the parser; the importer owns admission and isolation policy.
+
+**Consequence:** lost analysis time and an occupied worker; complete UI freeze, process death, and unsaved-data loss are possible deployment consequences, not demonstrated outcomes here.
+
+**Evidence:** [COLLADA loader](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/viewer_support/re_renderer/src/importer/dae.rs#L102), locked `dae-parser` 0.11.0 → `minidom-14` 0.17.0 → `quick-xml` 0.36.2, and [RUSTSEC-2026-0194](https://rustsec.org/advisories/RUSTSEC-2026-0194.html).
+Dependency implementations were inspected in the locally cached crate source; no malicious model was generated or executed.
+
+## Part 3 Trust boundaries and attack surface
+
+```mermaid
+flowchart LR
+    subgraph Untrusted sources
+        peer[Network SDK client or peer]
+        browser[Browser and web origin]
+        files[Local or downloaded model and recording]
+    end
+    subgraph Workstation process
+        proxy[gRPC recording proxy]
+        decode[Importers and decoders]
+        store[Recording store and Viewer]
+        control[Loopback-only Viewer control]
+    end
+    subgraph Separate executable
+        plugin[External importer from PATH]
+    end
+    subgraph Local storage
+        disk[Saved RRD file]
+    end
+    subgraph External supply chain
+        registry[Package registries and action repositories]
+        ci[Pixi and CI build environment]
+        artifact[Release artifact]
+    end
+    peer -->|1 recording messages and requests| proxy
+    browser -->|2 grpc-web requests and Origin| proxy
+    files -->|3 file bytes| decode
+    proxy -->|4 protobuf and Arrow data| decode
+    decode -->|5 decoded chunks| store
+    store -->|6 selected path and recording bytes| disk
+    decode -->|7 file path and CLI arguments| plugin
+    plugin -->|8 stdout RRD bytes| decode
+    peer -->|9 Viewer-control requests| control
+    registry -->|10 packages and build actions| ci
+    ci -->|11 release bytes and claimed source revision| artifact
+    artifact -->|12 installed executable| store
+```
+
+Subgraphs separate network/data provenance, process execution, storage, and build provenance domains.
+Crossings 4 and 5 mark transitions from received representation to decoded and application data, not separate OS sandboxes.
+The in-memory recording store shares the Viewer process; it is not an independently authenticated database.
+There is no invented authenticated application path: crossing 9 has a network-location check, while the scoped proxy handlers have no user identity check.
+
+| Crossing | Validation and owner | Finding or limitation |
+| --- | --- | --- |
+| 1 | Tonic decodes messages; `MessageProxy::write_messages` rejects absent `log_msg` and absent message variants; table writes require ID and data. | Structural validity is checked; producer/consumer identity is not checked in these handlers. |
+| 2 | `re_grpc_server::cors_layer` checks browser Origin against default and configured patterns. | Restricts browser cross-origin access; does not authorize native clients. |
+| 3 | File-format importers and recording decoders parse content. COLLADA IDs receive preprocessing in `dae.rs`. | Format checks do not establish that content is benign; vulnerable parser complexity remains relevant. |
+| 4 | Tonic has a maximum decoded message size; transport conversion decodes incoming data. | The configured maximum is `u32::MAX`, about 4 GiB; this is not a practical small-message admission budget. Actual peak allocation was not measured. |
+| 5 | Chunk/store APIs enforce representation requirements; history eviction and Viewer memory controls manage retained data. | Retained-history limits should not be assumed to cap every intermediate parser or decoder allocation. |
+| 6 | File sink and OS enforce write success and filesystem permissions. | The caller chooses the destination; no separate application user authorization boundary was identified. |
+| 7 | External importer discovery checks executable status and filename prefix, selecting by PATH order. | No publisher signature, hash allowlist, or sandbox check appears in the examined launch path. An attacker must first influence an executable or searched directory. |
+| 8 | `Decoder::decode_eager` parses importer stdout as RRD; incompatible exit status is handled. | Valid RRD output does not establish that the child process was trustworthy. |
+| 9 | `LoopbackOnly` checks peer address; HTTP counterpart protects additional local routes. | Localhost is a location control, not an individual OS-user identity. It is stronger than the recording proxy's unguarded handlers. |
+| 10 | Cargo/Pixi lockfiles pin dependency resolution; release workflow pins setup-pixi and checkout actions to SHAs and Pixi to v0.78.0. | Reproducible selection reduces drift; it does not prove upstream code or a compromised build runner is trustworthy. |
+| 11 | Examined release workflow publishes built packages; no explicit Sigstore/SLSA/attestation step found in inspected workflow and CI script search. | Source-to-binary provenance was not established. Token permission alone is not an attestation. |
+| 12 | Installer and OS controls depend on installation method. | No end-to-end consumer verification procedure was established for the inspected release assets. |
+
+**Trust that should be verified:** importer discovery equates an executable name on `PATH` with permission to execute during data loading.
+If a less-trusted directory supplies a matching executable, the child runs with the developer's process privileges before valid output proves anything about its behavior.
+Explicit importer registration and clear execution consent belong at crossing 7, before `Command::spawn`.
+This is a conditional trust-design risk, not a claim that a file alone bypasses OS permissions.
+
+Relevant implementation: [external importer discovery and launch](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/data_flow/re_importer/src/importer_external.rs), [proxy and loopback controls](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/data_flow/re_grpc_server/src/lib.rs), and [release workflow](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/.github/workflows/reusable_release_crates.yml).
+Diagram source is prepared as `docs/security-trust-boundaries.mmd`, pending repository commit approval.
+
+## Part 4 Threat model
+
+| ID and asset | STRIDE and OWASP 2021 | Likelihood and impact | Architectural mitigation |
+| --- | --- | --- | --- |
+| T1 Recording confidentiality and integrity | Information disclosure and tampering; A01 Broken Access Control, with A05 Security Misconfiguration relevant to listener exposure. | Medium when the workstation is on a reachable shared network; low for remote peers when properly firewalled. High impact if recordings contain private images or observations used for decisions. | Default local Viewer CLI bind to loopback in `crates/top/rerun/src/commands/entrypoint.rs`; reconcile SDK launch behavior in `crates/top/re_sdk/src/spawn.rs`. Explicit remote mode should use server-owned read/write authentication and authorization. Defends crossing 1 and MC1. |
+| T2 Viewer analysis availability | Denial of service; A06 Vulnerable and Outdated Components, with A04 Insecure Design relevant to unbounded parsing. | Medium when third-party models are opened; lower for exclusively self-generated data. Medium to high availability impact depending on isolation and recovery. | Upgrade the COLLADA dependency chain to a fixed quick-xml version; apply importer admission limits and isolated parsing around `crates/viewer_support/re_renderer/src/importer/dae.rs`. A store eviction policy is too late to control parser CPU. Defends crossing 3 and MC2. |
+| T3 Workstation files, credentials, and process integrity | Tampering and information disclosure; elevation of privilege only across the intended data-to-code trust boundary, not demonstrated OS privilege escalation. A08 Software and Data Integrity Failures. | Low to medium because attacker control of an importer or PATH location is a prerequisite. High impact because the importer executes as the developer. | Require explicit trusted importer registration before launch in `crates/data_flow/re_importer/src/importer_external.rs`; consider restricted subprocess credentials, filesystem access, and environment. Defends crossing 7 and MC3. |
+
+Priority is T1 for the approved local-streaming workflow: the listener owner can reduce network exposure before any recording enters the process.
+If the developer regularly opens third-party COLLADA models, T2 may deserve equal or higher priority.
+
+## Part 5 Reported and fixed security history
+
+The project's [security policy](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/SECURITY.md) requests private reporting rather than public vulnerability issues.
+An empty public security-label search is therefore not evidence that no security bugs exist.
+The following fixes are supported by repository history; the second also has a public merged PR linked to a Dependabot alert.
+
+### H1 Overly permissive browser access to the Viewer proxy
+
+[Fix commit 8baa142ffc](https://github.com/rerun-io/rerun/commit/8baa142ffc5e81a8574e6bc9629d35d012036af9), April 7, 2026, states that previously any website could call Viewer gRPC functions.
+The patch replaced unrestricted CORS with an Origin predicate and configurable allowed origins, propagating the option through server and SDK interfaces.
+Architectural root cause: the browser-origin boundary was treated as universally trusted at the shared transport layer.
+The fix is structural for browser access because it centralizes policy in the server layer rather than patching one Viewer command.
+It remains narrower than client authentication: native clients do not obtain identity from CORS, and overly broad configured origins could weaken the boundary again.
+Mapping: A05 Security Misconfiguration and A01 Broken Access Control.
+This is a maintainer-documented fixed issue; no separate public initial report or CVE was identified for it.
+
+### H2 Vulnerable Requests versions in Python examples
+
+[PR 2426](https://github.com/rerun-io/rerun/pull/2426), merged June 14, 2023, explicitly fixes Dependabot alert 13 and changes multiple example requirements from older or unconstrained Requests to `requests>=2.31,<3`.
+[CVE-2023-32681 / GHSA-j8r2-6x86-q33q](https://github.com/advisories/GHSA-j8r2-6x86-q33q) affects Requests `>=2.3.0,<2.31.0`.
+In authenticated-proxy configurations, redirect handling could attach proxy credentials to a request reaching the destination server.
+Architectural root cause: credentials for one network principal crossed into a different principal's request during redirect reconstruction.
+Rerun's remediation was a dependency constraint update, not a redesign of its networking layer.
+The same class can recur in separately pinned examples or future network dependencies without coordinated dependency review.
+Mapping: A06 Vulnerable and Outdated Components; the underlying failure is confidential credential disclosure.
+This is historical example-environment exposure, not a claim that the current native Viewer uses vulnerable Requests.
+The public PR does not expose the private alert detail; the advisory correspondence is supported by the patched version and date, not direct access to alert 13.
+
+## Part 6 Supply chain and dependency analysis
+
+### SBOM scope and counts
+
+Syft **1.55.0** generated `docs/sbom.json` in CycloneDX JSON format from the root Cargo lockfile.
+Only the Rust lockfile cataloger was selected; `.git`, build targets, `.pixi`, and `.venv` were excluded.
+This is a Rust workspace inventory, including resolved build, test, optional, and platform dependencies; it is not a claim that every package ships in one native executable.
+Python, JavaScript, Conda/Pixi environment packages, and installed tool binaries are outside this SBOM and remain an inventory limitation.
+
+**Direct external dependency names: 346. Total SBOM components: 1,305.**
+Direct count comes from distinct external package names in `cargo metadata --offline --no-deps --format-version 1` across workspace members, including normal, build, development, and target-specific declarations.
+The SBOM counts resolved package/version entries, including transitive dependencies and multiple versions, so it is larger than the direct-name count.
+
+Reproduction from the repository root:
+
+```sh
+syft scan dir:. --override-default-catalogers rust-cargo-lock-cataloger \
+  -o cyclonedx-json=docs/sbom.json \
+  --exclude '**/.git/**' --exclude '**/target/**' \
+  --exclude '**/.pixi/**' --exclude '**/.venv/**'
+cargo metadata --offline --no-deps --format-version 1 > /tmp/rerun-security-metadata.json
+jq '[.packages[].dependencies[] | select(.source != null) | .name] | unique | length' /tmp/rerun-security-metadata.json
+jq '.components | length' docs/sbom.json
+```
+
+Syft completed successfully; update-check DNS and cache-permission warnings did not prevent generation.
+All component location properties identify `/Cargo.lock`.
+The SBOM is generated but remains uncommitted pending student review.
+
+### Known vulnerability and reachability
+
+The SBOM includes quick-xml **0.36.2**, **0.39.4**, and **0.41.0**.
+[RUSTSEC-2026-0194](https://rustsec.org/advisories/RUSTSEC-2026-0194.html), opened and read for this analysis, describes quadratic duplicate-attribute checking in releases before **0.41.0**.
+The affected property is **availability**.
+The confirmed source path is Rerun's `load_dae_from_buffer_inner` → `dae_parser::Document::from_reader` → `Document::from_xml_reader` → `minidom-14::Element::from_reader` → `build_element` → `event.attributes()` with default checks.
+The local cached `dae-parser` 0.11.0 and `minidom-14` 0.17.0 sources were inspected, including the default attribute iteration.
+This establishes source-level reachability when the COLLADA feature is built and a model is imported; no exploit or runtime impact measurement was performed.
+
+The second opened advisory, [RUSTSEC-2026-0195](https://rustsec.org/advisories/RUSTSEC-2026-0195.html), affects namespace-resolving `NsReader` before **0.41.0**, causing unbounded namespace allocation and threatening **availability**.
+The COLLADA path examined above uses a plain Reader, so that path does **not** establish reachability for this second advisory.
+Likewise, `urdf-rs` 0.10.0 imports through `xml::Element` and `serde_xml_rs`, while its visible quick-xml call serializes output; package membership alone does not prove an affected `NsReader` call.
+No affected namespace-reader call path has been established in this review.
+
+The repository's `deny.toml` already acknowledges these advisories and records upstream version constraints.
+Its statements about parser exposure were treated as leads and checked against code rather than accepted as proof.
+A fixed 0.41.0 copy elsewhere in the tree does not replace the vulnerable 0.36.2 copy.
+Mapping: **A06 Vulnerable and Outdated Components**.
+No automated OSV or cargo-audit scan was run; these findings came from opened advisories, lockfile versions, repository policy, and source inspection.
+
+### Pixi and build provenance
+
+Pixi is relevant as a build-environment dependency, not an automatically reachable Viewer runtime parser.
+`pixi.toml`, `pixi.lock`, Cargo lockfiles, and SHA-pinned workflow actions reduce uncontrolled resolution changes.
+The examined crate-release workflow pins setup-pixi to a commit and Pixi to **v0.78.0**.
+No Pixi vulnerability is asserted without an advisory and version match.
+
+The public latest-release API returned **0.40.0** during this review.
+Its listed assets include native executables, wheels, SDK archives, and third-party notices; no `.sig` or `.intoto.jsonl` asset was listed.
+Searches of checked-out workflow and CI scripts found no explicit `cosign`, `sigstore`, `slsa`, or attestation publishing step.
+The workflow's `id-token: write` permission is not proof that it produces attestations.
+These observations do not rule out registry-hosted attestations, embedded platform signing, or a separate release system; those were not verified.
+Consequently, this review **has not established a consumer-verifiable binding between a downloaded artifact and its claimed source commit**.
+Release evidence: [0.40.0 release](https://github.com/rerun-io/rerun/releases/tag/0.40.0) and the pinned workflow linked above.
+Mapping: **A08 Software and Data Integrity Failures**.
+
+**Recommended process change:** generate and publish signed artifact-digest/source-commit build attestations from the release job using a protected CI identity, and document consumer verification.
+Maintainers would need to configure workflow permissions and trusted release identities, retain provenance with every artifact, test verification, and maintain the workflow when packaging changes.
+The cost is engineering and ongoing release maintenance; no measured dollar or time estimate is available.
+Attestation improves traceability but does not make a vulnerable dependency safe.
+
+## Part 7 Proposed control awaiting review
+
+**No implementation or A5-Fix commit exists for this assignment yet.**
+The proposed smallest meaningful control is to default the local Viewer recording listener to loopback, retaining an explicit opt-in for remote connections.
+The CLI bind declaration is in `crates/top/rerun/src/commands/entrypoint.rs`; SDK launch and address behavior must also be checked in `crates/top/re_sdk/src/spawn.rs` so the supported startup paths agree.
+This belongs at listener creation because restricting only SDK connection destinations leaves other clients able to contact an exposed listener.
+It addresses **T1 / MC1 / crossing 1**.
+
+This would not authenticate local processes, protect an explicitly exposed remote server, fix vulnerable XML parsing, or sandbox external importers.
+Before implementation, review remote-streaming compatibility and supported IPv4/IPv6 behavior.
+After approval, document an actual before/after diff with verified line numbers, the single `A5-Fix: [control] in [component]` commit, build results, and relevant existing tests.
+No build or test command is reported as passing for a control that has not been written.
+
+## Part 8 Two minute presentation outline
+
+1. Show the misuse case diagram and explain MC1: a reachable peer crosses the recording proxy boundary without an identity check in the examined handlers.
+2. Show crossing 1 and explain why a loopback default belongs at listener creation.
+3. Name RUSTSEC-2026-0194 and trace the COLLADA → dae-parser → minidom-14 → quick-xml attribute path; distinguish it from the unproven namespace-reader path.
+4. Once approved and implemented, show the actual control and state its limitations. Until then, describe it as proposed and do not claim Part 7 is finished.
+
+## Submission checklist
+
+- [x] Misuse case diagram with four misuse cases and labeled relationships.
+- [x] Two fully dressed misuse cases.
+- [x] Numbered trust-boundary diagram and validation inventory.
+- [x] Three threat-model entries with assets, classifications, ratings, and component owners.
+- [x] Two historical fixes, with evidence qualifications stated.
+- [x] Tool-generated Rust SBOM and explicit inventory scope.
+- [x] Dependency advisory links and source-level reachability analysis.
+- [x] Provenance review with limitations and process recommendation.
+- [ ] Student review of analysis and diagram semantics.
+- [ ] Approved repository documentation commit containing diagram sources and SBOM.
+- [ ] Implemented control, A5-Fix commit, before/after, successful build, and existing tests.
+- [ ] Rehearsal and final wiki link submission on OAKS.
+
+## AI Use Log
+
+| Date | Tool | How AI Was Used | Verification Performed |
+| --- | --- | --- | --- |
+| 2026-10-22 | OpenAI Codex | Read the assignment and prior use cases; proposed and drafted misuse cases, trust boundaries, threat model, historical fixes, dependency analysis, and a proposed control. Generated diagram source and an SBOM. | Inspected pinned local source, Git history and diffs, GitHub public PR/commit/release API records, opened RustSec and GitHub advisories, and traced cached dependency source. Syft 1.55.0 generated CycloneDX; Cargo metadata and jq produced counts. No exploit, public-server test, code control, or control test was run. Student review remains pending. |
