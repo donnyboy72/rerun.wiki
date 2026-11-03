@@ -26,6 +26,17 @@ Likelihood ratings are qualitative for this scenario, not measured exploit proba
 
 ## Part 1 Misuse case diagram
 
+### Original use case diagram
+
+The starting point is the use case diagram from [Requirements and Use Cases](Requirements-and-Use-Cases).
+It shows the normal logging, saving, and exploration behavior that the security analysis builds on.
+
+<img width="619" height="369" alt="Original Rerun use case diagram from Requirements and Use Cases" src="https://github.com/user-attachments/assets/59b250e9-1b72-4d43-b412-17df7699700d" />
+
+### Extended misuse case diagram
+
+The diagram below retains those normal use cases and adds live recording, external model import, and the build workflow, together with the attacker goals that threaten them and the proposed controls.
+
 ```mermaid
 flowchart LR
     developer[Developer or analyst]
