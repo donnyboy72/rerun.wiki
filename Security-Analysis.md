@@ -324,12 +324,112 @@ Before implementation, review remote-streaming compatibility and supported IPv4/
 After approval, document an actual before/after diff with verified line numbers, the single `A5-Fix: [control] in [component]` commit, build results, and relevant existing tests.
 No build or test command is reported as passing for a control that has not been written.
 
-## Part 8 Two minute presentation outline
+## Part 8 Presentation walkthrough
 
-1. Show the misuse case diagram and explain MC1: a reachable peer crosses the recording proxy boundary without an identity check in the examined handlers.
-2. Show crossing 1 and explain why a loopback default belongs at listener creation.
-3. Name RUSTSEC-2026-0194 and trace the COLLADA → dae-parser → minidom-14 → quick-xml attribute path; distinguish it from the unproven namespace-reader path.
-4. Once approved and implemented, show the actual control and state its limitations. Until then, describe it as proposed and do not claim Part 7 is finished.
+### Where to find each presentation item
+
+| Assignment requirement | Where to open on this page | What to point to |
+| --- | --- | --- |
+| Show the misuse case diagram and walk through one misuse case. | [Part 1 extended diagram](#extended-misuse-case-diagram), then [Part 2 MC1](#mc1-read-or-inject-recording-data-through-a-reachable-proxy). | Developer, Receive live recording, MC1, and the arrow labeled threatens; then MC1's preconditions and numbered scenario. |
+| Name the first mitigation and its architectural location. | [Part 3 trust boundaries](#part-3-trust-boundaries-and-attack-surface), [Part 4 T1](#part-4-threat-model), and [Part 7 proposal](#part-7-proposed-control-awaiting-review). | Arrow 1 into the gRPC proxy, row 1 of the validation table, and the proposed listener default. |
+| Name the dependency risk and explain reachability. | [Part 6 known vulnerability and reachability](#known-vulnerability-and-reachability). | RUSTSEC-2026-0194, quick-xml 0.36.2, and the COLLADA import call path. |
+| Show the implemented control and its crossing. | [Part 7](#part-7-proposed-control-awaiting-review). | Currently a proposal only. Before presenting a completed assignment, this section needs the implementation commit, before/after, and real build/test results. |
+
+### 1 Walk through MC1
+
+Start with the normal behavior: the developer's application uses the Rerun SDK to send observations to the recording proxy, and the Viewer displays them.
+The **SDK** is the library the developer uses to log data.
+The **recording proxy** is the server component that receives recording messages and makes streams available to readers.
+
+On the diagram, point from **Developer or analyst** to **Receive live recording**, then point to **MC1 Read or inject recording data** and its **threatens** arrow.
+MC1 asks what happens if a different program can use that recording service without the developer's permission.
+
+Walk through the example in this order:
+
+1. A developer starts the Viewer and streams private observations, such as camera images or robot measurements.
+2. Another machine can reach the recording server because its interface binding, network route, and firewall permit it.
+3. A program on that machine asks to read the recording or sends a correctly structured recording message.
+4. The examined proxy handlers check parts of the message structure but do not check a client identity or decide whether that identity may read or write.
+5. The result could be exposure of available observations or addition of misleading observations.
+
+The important distinction is **valid data versus an authorized sender**.
+A message can have the right fields and still come from someone who should not have access.
+This is conditional on network reachability; the analysis does not claim that every Viewer is reachable from the Internet.
+
+### 2 Explain crossing 1 and the first mitigation
+
+A **trust boundary** is a point where information arrives from a source with a different level of trust.
+A **crossing** is a particular data flow across that boundary.
+The numbers are labels assigned in our diagram so findings and controls can refer to the same flow.
+They are not port numbers, source-code line numbers, or numbered steps of MC1.
+
+In Part 3, **crossing 1 is the arrow from Network SDK client or peer to gRPC recording proxy**, labeled **1 recording messages and requests**.
+It represents another program sending requests into Rerun's recording server.
+Both the intended SDK client and an unwanted peer can approach this boundary; the question is what the receiving server verifies.
+Row 1 of the table explains the existing structural checks and the missing identity decision in the handlers examined.
+
+**Loopback** is networking that stays on the same computer.
+`127.0.0.1` is an IPv4 loopback address, and `::1` is its IPv6 counterpart.
+`localhost` normally resolves to a loopback address.
+A server that listens only on loopback accepts direct connections addressed to that local interface rather than listening on the machine's LAN interfaces.
+By comparison, binding to `0.0.0.0` means listening on all IPv4 interfaces, including a Wi-Fi or Ethernet interface if present; a firewall can still block incoming traffic.
+
+The proposed first mitigation is: **make the local Viewer recording server listen on loopback by default, with remote listening requiring an explicit choice**.
+The developer's local SDK can still connect, while a peer on another machine loses the direct LAN entry point under that default.
+This reduces exposure at crossing 1.
+It does not prove which local program is connecting, and forwarding or tunneling can create other access paths.
+
+The control belongs in the **server startup/listener configuration**, where Rerun decides which address accepts connections.
+The relevant files are `crates/top/rerun/src/commands/entrypoint.rs` and the SDK startup/address behavior in `crates/top/re_sdk/src/spawn.rs`.
+Pointing the legitimate SDK at localhost is insufficient if the server itself still listens on every interface.
+The complete remote-access solution would additionally need authentication and read/write authorization at the proxy.
+
+### 3 Explain the dependency risk and whether it is reachable
+
+The risk to name is **RUSTSEC-2026-0194 in quick-xml**, with affected releases before 0.41.0.
+Rerun's dependency inventory contains a vulnerable **0.36.2** copy as well as other versions.
+The advisory concerns excessive CPU work while checking whether an XML tag repeats attribute names.
+For this presentation, describe the practical risk as **a crafted model making import take excessive processing time**, affecting availability.
+
+**Reachable** means there is a route from an operation Rerun performs to the affected dependency function.
+Finding a package in an SBOM proves its presence, but does not by itself prove that Rerun calls its vulnerable feature.
+Here the source-level route is:
+
+**Load a COLLADA model → Rerun's COLLADA loader → dae-parser → minidom-14 → quick-xml attribute checking.**
+
+COLLADA is an XML-based 3D model format, commonly using the `.dae` extension.
+The packages in the middle form a chain: Rerun uses the model parser, the model parser uses an XML element library, and that library uses quick-xml.
+Part 6 records the exact functions inspected.
+The conclusion is **reachable when COLLADA import support is included and a model is imported**; it is not a claim that an exploit was executed or that every Rerun session imports models.
+
+There is also a separate namespace-memory advisory, RUSTSEC-2026-0195, but the examined plain-Reader path does not establish its reachability.
+For the two-minute presentation, focus on the demonstrated attribute-checking path rather than treating both advisories as proven exposures.
+
+### 4 Show the implemented control only after implementation
+
+This requirement is **still outstanding**.
+The current page documents a proposed loopback control; no assignment implementation, A5-Fix commit, or successful control test is recorded.
+A proposal or diagram cannot satisfy the request to show working code.
+
+Once implementation is authorized and completed, Part 7 must show:
+
+- The actual before-and-after code, with verified file paths and line numbers.
+- The `A5-Fix` commit link.
+- The build and existing test commands, with their actual results.
+- The connection **MC1 → T1 → crossing 1 → listener control**.
+- What remains possible: access by local programs, explicitly enabled remote access without additional authentication, and unrelated model-parser or importer risks.
+
+### Suggested two minute speaking notes
+
+**First 35 seconds — diagram and MC1:** “Normally, my SDK sends recording data to Rerun and the Viewer displays it. MC1 reverses that use: if another machine can reach the proxy, it could request recording data or submit messages. The handlers I examined validate message structure but do not identify who is allowed to read or write. The attack depends on the server being reachable.”
+
+**Next 30 seconds — first mitigation:** “Crossing 1 is this arrow from a network client into the recording proxy. I would first default the local server to loopback, meaning connections stay on the same computer. That control belongs where the server creates its listener, not just where the SDK chooses a destination. Remote streaming would require an explicit opt-in.”
+
+**Next 30 seconds — dependency:** “I found RUSTSEC-2026-0194 in quick-xml 0.36.2. A crafted XML model can cause excessive CPU work during attribute checks. It is reachable through Rerun's COLLADA loader, dae-parser, and minidom-14 when model import is used. I verified the source path, but did not run an exploit.”
+
+**Final 25 seconds — current status:** “The listener control is proposed and has not been implemented yet, so Part 7 is incomplete. It would defend crossing 1, but would not authenticate local processes or fix the XML dependency.”
+
+Replace the final status statement with a demonstration of the real code and test results after implementation; the current wording is an honest progress presentation, not a completed Part 7 demonstration.
 
 ## Submission checklist
 
@@ -351,3 +451,4 @@ No build or test command is reported as passing for a control that has not been 
 | Date | Tool | How AI Was Used | Verification Performed |
 | --- | --- | --- | --- |
 | 2026-10-22 | OpenAI Codex | Read the assignment and prior use cases; proposed and drafted misuse cases, trust boundaries, threat model, historical fixes, dependency analysis, and a proposed control. Generated diagram source and an SBOM. | Inspected pinned local source, Git history and diffs, GitHub public PR/commit/release API records, opened RustSec and GitHub advisories, and traced cached dependency source. Syft 1.55.0 generated CycloneDX; Cargo metadata and jq produced counts. No exploit, public-server test, code control, or control test was run. Student review remains pending. |
+| 2026-11-03 | OpenAI Codex | Expanded the presentation walkthrough with section links, a concrete MC1 scenario, definitions of crossing 1 and loopback, dependency reachability explanations, and timed speaking notes. | Matched the explanations to the existing analysis and diagram labels. Kept the loopback control explicitly proposed and Part 7 incomplete. No application code or repository artifacts were changed for this update. |
