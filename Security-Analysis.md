@@ -2,11 +2,10 @@
 
 This analysis examines a developer running the native Rerun Viewer, receiving SDK streams, opening local or downloaded recordings and models, and optionally using the web Viewer.
 The main concern is that data and executable code enter through different trust boundaries but can ultimately consume the same workstation's resources and privileges.
-The first proposed control is a loopback default for the local recording server, with explicit opt-in for remote streaming.
+The implemented control is a loopback default for the local recording server, with explicit opt-in for remote streaming.
 
-**Review status, October 22, 2026:** analysis draft for student review; no security control has been implemented, no tests of a control have been run, and this is not a completed submission.
-Only the wiki is authorized for a commit at this stage.
-Diagram sources and the generated SBOM are prepared under the project’s `docs/` directory but remain uncommitted pending review.
+**Status, November 4, 2026:** the loopback control is implemented, and the diagram sources and SBOM have been committed locally under `docs/`.
+The commits must be pushed before their GitHub links can be used for submission.
 No public deployment was tested and no upstream PR or issue was opened.
 
 ## Scope and evidence
@@ -80,8 +79,9 @@ flowchart LR
     attest -->|mitigates| supply
 ```
 
-Controls in this diagram are proposals, not claims that they are implemented.
-Editable source is prepared as `docs/security-misuse-cases.mmd`; its repository link becomes available after the documentation artifact commit is approved.
+The loopback default is implemented; the other controls remain proposals.
+Editable source: [docs/security-misuse-cases.mmd](https://github.com/donnyboy72/rerun/blob/767dceb6fe8de51ddeafed28ce687d3dc37d9b8b/docs/security-misuse-cases.mmd).
+This link becomes accessible after the documentation commit is pushed.
 
 ## Part 2 Fully dressed misuse cases
 
@@ -200,7 +200,7 @@ Explicit importer registration and clear execution consent belong at crossing 7,
 This is a conditional trust-design risk, not a claim that a file alone bypasses OS permissions.
 
 Relevant implementation: [external importer discovery and launch](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/data_flow/re_importer/src/importer_external.rs), [proxy and loopback controls](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/crates/data_flow/re_grpc_server/src/lib.rs), and [release workflow](https://github.com/donnyboy72/rerun/blob/1a2677e0da461965ff7c910c4ae3cd8fed13411a/.github/workflows/reusable_release_crates.yml).
-Diagram source is prepared as `docs/security-trust-boundaries.mmd`, pending repository commit approval.
+Editable source: [docs/security-trust-boundaries.mmd](https://github.com/donnyboy72/rerun/blob/767dceb6fe8de51ddeafed28ce687d3dc37d9b8b/docs/security-trust-boundaries.mmd), accessible after the documentation commit is pushed.
 
 ## Part 4 Threat model
 
@@ -268,7 +268,8 @@ jq '.components | length' docs/sbom.json
 
 Syft completed successfully; update-check DNS and cache-permission warnings did not prevent generation.
 All component location properties identify `/Cargo.lock`.
-The SBOM is generated but remains uncommitted pending student review.
+The SBOM is committed as [docs/sbom.json](https://github.com/donnyboy72/rerun/blob/767dceb6fe8de51ddeafed28ce687d3dc37d9b8b/docs/sbom.json) in documentation commit `767dceb6fe`, with message `A5: Add security analysis and misuse cases`.
+The link becomes accessible after the commit is pushed.
 
 ### Known vulnerability and reachability
 
@@ -313,11 +314,17 @@ Attestation improves traceability but does not make a vulnerable dependency safe
 
 ## Part 7 Implemented control
 
-The first control is now implemented in the working tree, but the code change remains uncommitted for student review.
+The control is committed locally as [d37c4dc1c8](https://github.com/donnyboy72/rerun/commit/d37c4dc1c8277f38e6a1fb376688e93407646565), with message `A5-Fix: Default recording listeners to loopback in Rerun CLI`.
+The commit link becomes accessible after the code is pushed.
 The control changes the default bind address for the local Viewer from all IPv4 interfaces to the IPv4 loopback interface.
 Remote listening remains possible through an explicit `--bind` value.
 
 ### Before and after
+
+| File | Before | After |
+| --- | --- | --- |
+| Native CLI listener argument | [entrypoint.rs line 162](https://github.com/donnyboy72/rerun/blob/767dceb6fe8de51ddeafed28ce687d3dc37d9b8b/crates/top/rerun/src/commands/entrypoint.rs#L162) | [entrypoint.rs line 164](https://github.com/donnyboy72/rerun/blob/d37c4dc1c8277f38e6a1fb376688e93407646565/crates/top/rerun/src/commands/entrypoint.rs#L164) |
+| Reusable SDK CLI arguments | [clap.rs line 89](https://github.com/donnyboy72/rerun/blob/767dceb6fe8de51ddeafed28ce687d3dc37d9b8b/crates/top/rerun/src/clap.rs#L89) | [clap.rs line 92](https://github.com/donnyboy72/rerun/blob/d37c4dc1c8277f38e6a1fb376688e93407646565/crates/top/rerun/src/clap.rs#L92) |
 
 In `crates/top/rerun/src/commands/entrypoint.rs`, the relevant CLI declaration changed from:
 
@@ -382,10 +389,20 @@ Those require separate controls.
 
 ### Verification status
 
-`cargo fmt --manifest-path rerun/Cargo.toml --all -- --check` completed successfully after the change.
-`cargo check --manifest-path rerun/Cargo.toml -p rerun --no-default-features` also completed successfully.
-No completed test result is claimed here; the implementation commit still needs the project-appropriate existing-test command recorded after student review.
-There is no `A5-Fix` commit yet.
+Validation on November 4 used the CLI/server feature set, which compiles both changed files.
+Commands below were run from the Rerun repository root.
+
+| Command | Result |
+| --- | --- |
+| `pixi run rs-fmt` | Passed. |
+| `cargo clippy -p rerun --no-default-features --features run,server,log_setup` | Passed, with warnings in unrelated lens and RRD code. |
+| `cargo build -p rerun --no-default-features --features run,server,log_setup` | Passed. |
+| `.pixi/envs/default/bin/cargo-nextest nextest run -p rerun --no-default-features --features run,server,log_setup --no-fail-fast --lib` | **11 existing tests passed, 0 failed, 0 skipped.** |
+
+This scope covers the CLI/server library; it does not claim a complete native GUI, web, or all-features test run.
+Optional GUI and media features were excluded to keep validation focused on the changed listener arguments.
+The earlier no-default-features-only check did not enable those arguments and was insufficient on its own.
+An initial attempt with `run,server` also lacked the logging setup feature required by existing RRD command code; enabling `log_setup` resolved that feature-selection error.
 
 ## Part 8 Presentation walkthrough
 
@@ -396,7 +413,7 @@ There is no `A5-Fix` commit yet.
 | Show the misuse case diagram and walk through one misuse case. | [Part 1 extended diagram](#extended-misuse-case-diagram), then [Part 2 MC1](#mc1-read-or-inject-recording-data-through-a-reachable-proxy). | Developer, Receive live recording, MC1, and the arrow labeled threatens; then MC1's preconditions and numbered scenario. |
 | Name the first mitigation and its architectural location. | [Part 3 trust boundaries](#part-3-trust-boundaries-and-attack-surface), [Part 4 T1](#part-4-threat-model), and [Part 7 implemented control](#part-7-implemented-control). | Arrow 1 into the gRPC proxy, row 1 of the validation table, and the implemented listener default. |
 | Name the dependency risk and explain reachability. | [Part 6 known vulnerability and reachability](#known-vulnerability-and-reachability). | RUSTSEC-2026-0194, quick-xml 0.36.2, and the COLLADA import call path. |
-| Show the implemented control and its crossing. | [Part 7 implemented control](#part-7-implemented-control). | Show the before/after default, explain crossing 1, and state the remaining limitations. The code is currently uncommitted for review. |
+| Show the implemented control and its crossing. | [Part 7 implemented control](#part-7-implemented-control). | Show the A5-Fix commit, before/after default, crossing 1, validation results, and remaining limitations. |
 
 ### 1 Walk through MC1
 
@@ -470,11 +487,9 @@ For the two-minute presentation, focus on the demonstrated attribute-checking pa
 
 ### 4 Show the implemented control
 
-The control is now implemented in the working tree and is documented in [Part 7](#part-7-implemented-control).
+The control is committed and documented in [Part 7](#part-7-implemented-control).
 Show the before-and-after default and explain that `127.0.0.1` keeps the local Viewer listener on the host machine.
-The code is still uncommitted for student review, so do not claim that the assignment's final `A5-Fix` commit or complete test evidence exists yet.
-
-Before presenting this as fully complete, Part 7 still needs:
+Use Part 7 to show:
 
 - The actual before-and-after code, with verified file paths and line numbers.
 - The `A5-Fix` commit link.
@@ -490,9 +505,10 @@ Before presenting this as fully complete, Part 7 still needs:
 
 **Next 30 seconds — dependency:** “I found RUSTSEC-2026-0194 in quick-xml 0.36.2. A crafted XML model can cause excessive CPU work during attribute checks. It is reachable through Rerun's COLLADA loader, dae-parser, and minidom-14 when model import is used. I verified the source path, but did not run an exploit.”
 
-**Final 25 seconds — current status:** “I changed the Viewer’s default listener from `0.0.0.0`, which listens on all IPv4 interfaces, to `127.0.0.1`, which accepts direct connections only from the same computer. That defends crossing 1 and reduces MC1’s remote entry point. It does not authenticate local processes, protect intentionally remote listeners, or fix the XML dependency. The code is implemented but still uncommitted while I review the build and tests.”
+**Final 25 seconds — implemented control:** “I changed the default from listening on every IPv4 network interface to listening only on the same computer. This defends crossing 1 and reduces the remote entry point for MC1. The CLI/server build succeeded and all 11 existing tests in that configuration passed. Local programs can still connect, and deliberately remote servers need authentication.”
 
-Replace the final status statement with a demonstration of the real code and test results after implementation; the current wording is an honest progress presentation, not a completed Part 7 demonstration.
+Show the A5-Fix diff and the before/after diagrams while explaining the control.
+Push the local commits before presenting so the linked code and documentation can be opened online.
 
 ## Submission checklist
 
@@ -505,8 +521,9 @@ Replace the final status statement with a demonstration of the real code and tes
 - [x] Dependency advisory links and source-level reachability analysis.
 - [x] Provenance review with limitations and process recommendation.
 - [ ] Student review of analysis and diagram semantics.
-- [ ] Approved repository documentation commit containing diagram sources and SBOM.
-- [ ] A5-Fix commit, successful build, and existing tests; the control and before/after are now documented, but code remains uncommitted for review.
+- [x] Repository documentation commit containing diagram sources and SBOM: `767dceb6fe`.
+- [x] A5-Fix commit, before/after, successful CLI/server build, and 11 passing existing tests: `d37c4dc1c8`.
+- [ ] Push the local repository and wiki commits, then verify submission links.
 - [ ] Rehearsal and final wiki link submission on OAKS.
 
 ## AI Use Log
@@ -516,3 +533,4 @@ Replace the final status statement with a demonstration of the real code and tes
 | 2026-10-22 | OpenAI Codex | Read the assignment and prior use cases; proposed and drafted misuse cases, trust boundaries, threat model, historical fixes, dependency analysis, and a proposed control. Generated diagram source and an SBOM. | Inspected pinned local source, Git history and diffs, GitHub public PR/commit/release API records, opened RustSec and GitHub advisories, and traced cached dependency source. Syft 1.55.0 generated CycloneDX; Cargo metadata and jq produced counts. No exploit, public-server test, code control, or control test was run. Student review remains pending. |
 | 2026-11-03 | OpenAI Codex | Expanded the presentation walkthrough with section links, a concrete MC1 scenario, definitions of crossing 1 and loopback, dependency reachability explanations, and timed speaking notes. | Matched the explanations to the existing analysis and diagram labels. Kept the loopback control explicitly proposed and Part 7 incomplete. No application code or repository artifacts were changed for this update. |
 | 2026-11-04 | OpenAI Codex | Implemented the loopback default in the native CLI and reusable argument definition, and updated Part 7 and the presentation walkthrough to show the before/after control and its crossing. | Rust formatting check and `cargo check --manifest-path rerun/Cargo.toml -p rerun --no-default-features` completed successfully. No completed test result is claimed. Code remains uncommitted for student review. |
+| 2026-11-04 | OpenAI Codex | Created the authorized A5 documentation and A5-Fix code commits; updated wiki status, commit links, before/after line references, and presentation notes. | Validated CycloneDX JSON with 1,305 components. Ran Pixi formatting, Clippy, a CLI/server library build, and nextest with `run,server,log_setup`: 11 existing tests passed. The commits remain local pending push. |
