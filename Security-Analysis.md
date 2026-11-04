@@ -311,18 +311,81 @@ Maintainers would need to configure workflow permissions and trusted release ide
 The cost is engineering and ongoing release maintenance; no measured dollar or time estimate is available.
 Attestation improves traceability but does not make a vulnerable dependency safe.
 
-## Part 7 Proposed control awaiting review
+## Part 7 Implemented control
 
-**No implementation or A5-Fix commit exists for this assignment yet.**
-The proposed smallest meaningful control is to default the local Viewer recording listener to loopback, retaining an explicit opt-in for remote connections.
-The CLI bind declaration is in `crates/top/rerun/src/commands/entrypoint.rs`; SDK launch and address behavior must also be checked in `crates/top/re_sdk/src/spawn.rs` so the supported startup paths agree.
-This belongs at listener creation because restricting only SDK connection destinations leaves other clients able to contact an exposed listener.
-It addresses **T1 / MC1 / crossing 1**.
+The first control is now implemented in the working tree, but the code change remains uncommitted for student review.
+The control changes the default bind address for the local Viewer from all IPv4 interfaces to the IPv4 loopback interface.
+Remote listening remains possible through an explicit `--bind` value.
 
-This would not authenticate local processes, protect an explicitly exposed remote server, fix vulnerable XML parsing, or sandbox external importers.
-Before implementation, review remote-streaming compatibility and supported IPv4/IPv6 behavior.
-After approval, document an actual before/after diff with verified line numbers, the single `A5-Fix: [control] in [component]` commit, build results, and relevant existing tests.
-No build or test command is reported as passing for a control that has not been written.
+### Before and after
+
+In `crates/top/rerun/src/commands/entrypoint.rs`, the relevant CLI declaration changed from:
+
+```rust
+#[clap(long, default_value = "0.0.0.0")]
+bind: IpAddr,
+```
+
+to:
+
+```rust
+#[clap(long, default_value = "127.0.0.1")]
+bind: IpAddr,
+```
+
+The architectural effect can be shown as a before-and-after view:
+
+```mermaid
+flowchart LR
+    peer[Other computer]
+    sdk[Local SDK]
+    proxy[gRPC recording proxy]
+    viewer[Viewer and recording store]
+    subgraph Before: 0.0.0.0
+        peer -->|network interface reachable| proxy
+        sdk -->|localhost| proxy
+        proxy --> viewer
+    end
+```
+
+```mermaid
+flowchart LR
+    peer[Other computer]
+    sdk[Local SDK]
+    proxy[gRPC recording proxy]
+    viewer[Viewer and recording store]
+    subgraph After: 127.0.0.1
+        sdk -->|loopback only| proxy
+        proxy --> viewer
+    end
+    peer -.->|direct network connection blocked by default| proxy
+```
+
+The first diagram corresponds to the old `default_value = "0.0.0.0"`.
+The second corresponds to the new `default_value = "127.0.0.1"`.
+The explicit command `--bind 0.0.0.0` still restores the old network exposure when a user intentionally needs remote streaming.
+
+The same default changed in the reusable `RerunArgs` definition in `crates/top/rerun/src/clap.rs`, so applications embedding that argument set receive the same local-safe default.
+The accompanying help text explains that `--bind 0.0.0.0` or another address is an explicit choice to listen on additional interfaces.
+
+### Crossing defended
+
+This control defends **crossing 1**, the arrow from **Network SDK client or peer** to the **gRPC recording proxy** in the Part 3 diagram.
+With the default address `127.0.0.1`, a peer on another machine cannot directly reach that listener through the workstation's network interfaces.
+The local SDK can still connect through localhost.
+This reduces the attacker's ability to begin MC1; it does not validate the message after connection.
+
+### What this control does not fix
+
+The control does not authenticate programs already running on the workstation, provide per-client read/write permissions, protect a server deliberately started with `--bind 0.0.0.0`, fix the quick-xml parser dependency, or sandbox external importers.
+Those require separate controls.
+
+### Verification status
+
+`cargo fmt --manifest-path rerun/Cargo.toml --all -- --check` completed successfully after the change.
+`cargo check --manifest-path rerun/Cargo.toml -p rerun --no-default-features` also completed successfully.
+No completed test result is claimed here; the implementation commit still needs the project-appropriate existing-test command recorded after student review.
+There is no `A5-Fix` commit yet.
 
 ## Part 8 Presentation walkthrough
 
@@ -331,9 +394,9 @@ No build or test command is reported as passing for a control that has not been 
 | Assignment requirement | Where to open on this page | What to point to |
 | --- | --- | --- |
 | Show the misuse case diagram and walk through one misuse case. | [Part 1 extended diagram](#extended-misuse-case-diagram), then [Part 2 MC1](#mc1-read-or-inject-recording-data-through-a-reachable-proxy). | Developer, Receive live recording, MC1, and the arrow labeled threatens; then MC1's preconditions and numbered scenario. |
-| Name the first mitigation and its architectural location. | [Part 3 trust boundaries](#part-3-trust-boundaries-and-attack-surface), [Part 4 T1](#part-4-threat-model), and [Part 7 proposal](#part-7-proposed-control-awaiting-review). | Arrow 1 into the gRPC proxy, row 1 of the validation table, and the proposed listener default. |
+| Name the first mitigation and its architectural location. | [Part 3 trust boundaries](#part-3-trust-boundaries-and-attack-surface), [Part 4 T1](#part-4-threat-model), and [Part 7 implemented control](#part-7-implemented-control). | Arrow 1 into the gRPC proxy, row 1 of the validation table, and the implemented listener default. |
 | Name the dependency risk and explain reachability. | [Part 6 known vulnerability and reachability](#known-vulnerability-and-reachability). | RUSTSEC-2026-0194, quick-xml 0.36.2, and the COLLADA import call path. |
-| Show the implemented control and its crossing. | [Part 7](#part-7-proposed-control-awaiting-review). | Currently a proposal only. Before presenting a completed assignment, this section needs the implementation commit, before/after, and real build/test results. |
+| Show the implemented control and its crossing. | [Part 7 implemented control](#part-7-implemented-control). | Show the before/after default, explain crossing 1, and state the remaining limitations. The code is currently uncommitted for review. |
 
 ### 1 Walk through MC1
 
@@ -374,7 +437,7 @@ Row 1 of the table explains the existing structural checks and the missing ident
 A server that listens only on loopback accepts direct connections addressed to that local interface rather than listening on the machine's LAN interfaces.
 By comparison, binding to `0.0.0.0` means listening on all IPv4 interfaces, including a Wi-Fi or Ethernet interface if present; a firewall can still block incoming traffic.
 
-The proposed first mitigation is: **make the local Viewer recording server listen on loopback by default, with remote listening requiring an explicit choice**.
+The first mitigation is: **make the local Viewer recording server listen on loopback by default, with remote listening requiring an explicit choice**.
 The developer's local SDK can still connect, while a peer on another machine loses the direct LAN entry point under that default.
 This reduces exposure at crossing 1.
 It does not prove which local program is connecting, and forwarding or tunneling can create other access paths.
@@ -405,13 +468,13 @@ The conclusion is **reachable when COLLADA import support is included and a mode
 There is also a separate namespace-memory advisory, RUSTSEC-2026-0195, but the examined plain-Reader path does not establish its reachability.
 For the two-minute presentation, focus on the demonstrated attribute-checking path rather than treating both advisories as proven exposures.
 
-### 4 Show the implemented control only after implementation
+### 4 Show the implemented control
 
-This requirement is **still outstanding**.
-The current page documents a proposed loopback control; no assignment implementation, A5-Fix commit, or successful control test is recorded.
-A proposal or diagram cannot satisfy the request to show working code.
+The control is now implemented in the working tree and is documented in [Part 7](#part-7-implemented-control).
+Show the before-and-after default and explain that `127.0.0.1` keeps the local Viewer listener on the host machine.
+The code is still uncommitted for student review, so do not claim that the assignment's final `A5-Fix` commit or complete test evidence exists yet.
 
-Once implementation is authorized and completed, Part 7 must show:
+Before presenting this as fully complete, Part 7 still needs:
 
 - The actual before-and-after code, with verified file paths and line numbers.
 - The `A5-Fix` commit link.
@@ -423,11 +486,11 @@ Once implementation is authorized and completed, Part 7 must show:
 
 **First 35 seconds — diagram and MC1:** “Normally, my SDK sends recording data to Rerun and the Viewer displays it. MC1 reverses that use: if another machine can reach the proxy, it could request recording data or submit messages. The handlers I examined validate message structure but do not identify who is allowed to read or write. The attack depends on the server being reachable.”
 
-**Next 30 seconds — first mitigation:** “Crossing 1 is this arrow from a network client into the recording proxy. I would first default the local server to loopback, meaning connections stay on the same computer. That control belongs where the server creates its listener, not just where the SDK chooses a destination. Remote streaming would require an explicit opt-in.”
+**Next 30 seconds — first mitigation:** “Crossing 1 is this arrow from a network client into the recording proxy. I changed the local server's default to loopback, meaning connections stay on the same computer. That control belongs where the server creates its listener, not just where the SDK chooses a destination. Remote streaming remains an explicit opt-in.”
 
 **Next 30 seconds — dependency:** “I found RUSTSEC-2026-0194 in quick-xml 0.36.2. A crafted XML model can cause excessive CPU work during attribute checks. It is reachable through Rerun's COLLADA loader, dae-parser, and minidom-14 when model import is used. I verified the source path, but did not run an exploit.”
 
-**Final 25 seconds — current status:** “The listener control is proposed and has not been implemented yet, so Part 7 is incomplete. It would defend crossing 1, but would not authenticate local processes or fix the XML dependency.”
+**Final 25 seconds — current status:** “I changed the Viewer’s default listener from `0.0.0.0`, which listens on all IPv4 interfaces, to `127.0.0.1`, which accepts direct connections only from the same computer. That defends crossing 1 and reduces MC1’s remote entry point. It does not authenticate local processes, protect intentionally remote listeners, or fix the XML dependency. The code is implemented but still uncommitted while I review the build and tests.”
 
 Replace the final status statement with a demonstration of the real code and test results after implementation; the current wording is an honest progress presentation, not a completed Part 7 demonstration.
 
@@ -443,7 +506,7 @@ Replace the final status statement with a demonstration of the real code and tes
 - [x] Provenance review with limitations and process recommendation.
 - [ ] Student review of analysis and diagram semantics.
 - [ ] Approved repository documentation commit containing diagram sources and SBOM.
-- [ ] Implemented control, A5-Fix commit, before/after, successful build, and existing tests.
+- [ ] A5-Fix commit, successful build, and existing tests; the control and before/after are now documented, but code remains uncommitted for review.
 - [ ] Rehearsal and final wiki link submission on OAKS.
 
 ## AI Use Log
@@ -452,3 +515,4 @@ Replace the final status statement with a demonstration of the real code and tes
 | --- | --- | --- | --- |
 | 2026-10-22 | OpenAI Codex | Read the assignment and prior use cases; proposed and drafted misuse cases, trust boundaries, threat model, historical fixes, dependency analysis, and a proposed control. Generated diagram source and an SBOM. | Inspected pinned local source, Git history and diffs, GitHub public PR/commit/release API records, opened RustSec and GitHub advisories, and traced cached dependency source. Syft 1.55.0 generated CycloneDX; Cargo metadata and jq produced counts. No exploit, public-server test, code control, or control test was run. Student review remains pending. |
 | 2026-11-03 | OpenAI Codex | Expanded the presentation walkthrough with section links, a concrete MC1 scenario, definitions of crossing 1 and loopback, dependency reachability explanations, and timed speaking notes. | Matched the explanations to the existing analysis and diagram labels. Kept the loopback control explicitly proposed and Part 7 incomplete. No application code or repository artifacts were changed for this update. |
+| 2026-11-04 | OpenAI Codex | Implemented the loopback default in the native CLI and reusable argument definition, and updated Part 7 and the presentation walkthrough to show the before/after control and its crossing. | Rust formatting check and `cargo check --manifest-path rerun/Cargo.toml -p rerun --no-default-features` completed successfully. No completed test result is claimed. Code remains uncommitted for student review. |
