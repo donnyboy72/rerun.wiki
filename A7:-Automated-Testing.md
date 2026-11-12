@@ -23,6 +23,15 @@ The entire multi-language workspace was not run.
 
 ### Baseline coverage
 
+| Python SDK coverage metric | Initial run | Matched baseline |
+| --- | ---: | ---: |
+| Line coverage | 71.79% | 74.54% |
+| Branch coverage | 44.99% | 50.25% |
+| coverage.py combined coverage | 67.84% | 70.97% |
+
+Both columns measure existing code before the assignment changes.
+The matched baseline is the comparison point for the final results in Testing Evolution.
+
 The [initial coverage report](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/before-coverage.txt) recorded **71.79% line coverage and 44.99% branch coverage**.
 That first run encountered blocked local sockets, Git LFS pointer files in place of test data, and an older system Viewer executable.
 Its [complete output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/before-tests.txt) is preserved rather than presented as a passing baseline.
