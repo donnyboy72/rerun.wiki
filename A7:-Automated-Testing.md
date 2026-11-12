@@ -1,79 +1,228 @@
 # A7: Automated Testing
 
-Testing Rerun's Python SDK showed a useful separation between Arrow data conversion and operations that start viewers, choose recordings, or read process-wide configuration.
-The latter boundaries needed explicit isolation even when their functions were short.
-This assignment adds 31 characterization cases and three fresh-process regression cases, without adding features.
+This assignment tests existing behavior in Rerun's Python SDK and applies Red, Green, Refactor to a real startup defect.
+The three characterization targets control Python log forwarding, recording destination selection, and SDK-wide strict-mode configuration.
+No new features were added.
 
-## What testing revealed
+**Status:** all four assignment commits are published in this fork's `main`, and the complete Python unit suite passes with **1,031 passed and 4 skipped**.
+The broader Python SDK suite has **1,583 passed, 2 failed, and 16 skipped**; the same two headless Viewer failures reproduce in the matched baseline.
+No upstream PR or issue was opened.
 
-Three previously untested behavioral targets were characterized: `LoggingHandler`, `script_setup`, and `default_strict_mode`.
-The handler tests assert formatted message text, entity path, severity, empty/custom-level behavior, and formatting failures.
-Startup tests cover all sink routes, headless/default operation, conflicting flags, and a connection error that must propagate without launching a fallback viewer.
-Configuration tests cover valid values, absent settings, and invalid values that retain an already initialized mode.
-Five additional column-validation cases assert Arrow values and mismatch diagnostics; those are not counted as a previously untested component because existing tests already exercised that code indirectly.
+## Scope and evidence
 
-`LoggingHandler.emit` imports its logging destination internally, coupling conversion to the SDK's recording machinery.
-This weakens **Low Coupling** and **Protected Variations**: tests patch the destination, while retaining real `LogRecord` and `TextLog` objects.
-An injected log callable would make that boundary explicit.
-`script_setup` initializes global recording state and can touch the network, filesystem, and GUI.
-This also weakens **Low Coupling**; an injected recording factory or a separate sink-selection policy would separate decisions from effects.
-Tests currently replace those operations and check the selected calls and arguments.
-`default_strict_mode` reads the environment and module state during import, coupling configuration policy to initialization order.
-An **Information Expert** with a pure value parser and an explicit fallback would keep that responsibility together and protect callers from process-state variation.
-No production seams were added for characterization.
+The code baseline is [`151102da35`](https://github.com/donnyboy72/rerun/tree/151102da35b14cd3c4c46040c27478c438229aa9).
+The final implementation is [`9b6e787973`](https://github.com/donnyboy72/rerun/tree/9b6e787973cb52af20bc3272aa1fdfed07e37753).
+Evidence links below use immutable commits rather than a moving branch.
+The assignment is numbered 12, but its required commit prefixes and wiki title use **A7**.
 
-## Defect and Red Green Refactor
+Coverage was measured using coverage.py 7.17.2 with line and branch instrumentation in the existing Python 3.11.15 environment.
+The measured source is `rerun_py/rerun_sdk/rerun`; Rust, C++, native bindings, and child-interpreter execution are outside that coverage denominator.
+The entire multi-language workspace was not run.
 
-Reading the configuration code exposed an initialization-order defect.
-With `RERUN_STRICT=invalid`, importing `rerun` printed a diagnostic and then raised `NameError`: the fallback `_strict_mode` had not been assigned yet.
-An in-process test would miss this because importing the test module already initializes the SDK.
-Three subprocess tests reproduced the crash for an invalid word, an empty value, and a whitespace-padded value.
-The Red commit contains their actual failure output.
-Green adds one initialization, `_strict_mode = False`, before environment parsing.
-This preserves existing diagnostics and the behavior of subsequent invalid-value checks.
-The full Python unit suite then passed: **1,031 passed, 4 skipped**.
-Refactor replaces nested conditionals with early returns and explains why the fallback must exist before parsing; tests remain unchanged.
-This is worth reporting upstream because a configuration typo prevents the entire SDK from importing, and the fix is small and independently reproducible.
-No issue or PR has been opened.
+## Part 1 Find the gaps
 
-## Testing Evolution
+### Baseline coverage
 
-See the [before coverage](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-before-coverage.txt), [after coverage](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-after-coverage.txt), and [complete final test output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-after-tests.txt).
-Coverage is measured across Python SDK source with both line and branch instrumentation; it does not include Rust, C++, native bindings, or child-interpreter execution.
-The initial sandbox baseline measured **71.79% line coverage and 44.99% branch coverage** but had many environment failures.
-Restoring Git LFS fixtures and choosing the repository Viewer substantially improved execution, so that recovery must not be credited to the new assertions.
-The matched comparison below uses the same repaired environment on both sides.
+The [initial coverage report](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/before-coverage.txt) recorded **71.79% line coverage and 44.99% branch coverage**.
+That first run encountered blocked local sockets, Git LFS pointer files in place of test data, and an older system Viewer executable.
+Its [complete output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/before-tests.txt) is preserved rather than presented as a passing baseline.
 
-| Python SDK metric | Before | After |
+After restoring fixtures and selecting the repository Viewer, a matched baseline measured **74.54% line coverage and 50.25% branch coverage**.
+The matched before and after runs use the same repaired environment, so restoring fixtures is not counted as an improvement caused by the new tests.
+The baseline uses the original parser and excludes the two new test files.
+
+### Whether the number is trustworthy
+
+Coverage establishes which statements and branches executed; it does not establish whether tests checked the results.
+The new tests assert text, severity, entity paths, returned values, Arrow contents, routing arguments, exceptions, and subprocess output.
+Mocks isolate external operations but cannot prove native transport works.
+The remaining integration failures also prevent treating the percentage as evidence that the entire system works.
+
+## Part 2 Characterize what exists
+
+The three targets had no dedicated behavioral tests in the Python SDK test directory.
+No production code was changed to make characterization possible.
+
+### Component 1 Python logging handler
+
+[`LoggingHandler`](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/rerun_sdk/rerun/_logging_handler.py#L8) bridges Python's logging system into Rerun.
+Incorrect conversion can change where a message appears or lose its severity.
+
+- **Normal:** a formatted warning preserves its message, maps `WARNING` to `WARN`, and converts the module name into an entity path with the configured prefix.
+- **Boundary:** an empty message, custom severity, and absent prefix retain their current behavior.
+- **Failure:** invalid message-format arguments raise `TypeError`, and no record is forwarded.
+
+The [handler tests](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/tests/unit/test_logging_boundaries.py#L49) retain real `LogRecord` and `TextLog` objects while replacing the outgoing log call.
+
+### Component 2 Script startup and recording destinations
+
+[`script_setup`](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/rerun_sdk/rerun/_script_helpers.py#L68) initializes recording state and selects stdout, a server, a connection, a file, or a spawned Viewer.
+The selected destination matters because a small precedence change can redirect recording data.
+
+- **Normal:** startup selects each requested sink and forwards the expected arguments and blueprint.
+- **Boundary:** headless operation creates no sink, default startup spawns a Viewer, and conflicting flags preserve the existing stdout-first precedence.
+- **Failure:** a connection error propagates without silently spawning a fallback Viewer.
+
+The [startup tests](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/tests/unit/test_logging_boundaries.py#L99) use real argument parsing and replace operations that would access the network, filesystem, or GUI.
+
+### Component 3 Strict-mode environment configuration
+
+[`default_strict_mode`](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/rerun_sdk/rerun/error_utils.py#L22) controls whether SDK misuse raises an exception or produces a warning.
+
+- **Normal:** all eight documented environment values produce the corresponding Boolean, including mixed-case input.
+- **Boundary:** an absent setting returns false even if the current global mode is true.
+- **Failure:** invalid, empty, and whitespace-padded settings print the diagnostic and preserve the already initialized mode.
+
+These [characterization tests](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/tests/unit/test_strict_mode_environment.py#L12) describe behavior after import.
+The fresh-import defect is tested separately in Part 3.
+
+### Additional column-validation tests
+
+Five additional cases check matching column data, empty input, component-only input, and mismatched timeline or component lengths.
+`build_column_args` already had substantial indirect coverage, so it is not counted among the three previously untested targets.
+The characterization commit contains **31 cases**, including these five additional cases.
+
+Commit: [A7-Tests `7989b769a5`](https://github.com/donnyboy72/rerun/commit/7989b769a5).
+
+## Part 3 Red Green Refactor on a real defect
+
+### Defect and reproduction
+
+Reading the configuration code exposed an initialization-order error.
+With `RERUN_STRICT=invalid`, importing `rerun` printed a diagnostic and then raised `NameError` because `_strict_mode` had not been assigned yet.
+Calling the parser after importing the SDK would miss this defect because the fallback already exists.
+
+### Red
+
+Three [fresh-process regression cases](https://github.com/donnyboy72/rerun/blob/cb7c42c742/rerun_py/tests/unit/test_strict_mode_environment.py#L41) reproduce startup with an invalid word, an empty value, and a whitespace-padded value.
+They assert successful import, the diagnostic, and the resulting false strict mode.
+All three genuinely failed before the fix with the expected `NameError`.
+
+Commit: [A7-Red `cb7c42c742`](https://github.com/donnyboy72/rerun/commit/cb7c42c742).
+Evidence: [captured failure output](https://github.com/donnyboy72/rerun/blob/cb7c42c742/docs/assignment-12/red-tests.txt).
+
+### Green
+
+The smallest fix initializes `_strict_mode = False` before environment parsing.
+Valid settings still select their existing modes; invalid settings retain the existing diagnostic and preserve the current mode on subsequent calls.
+All 34 new cases pass, and the complete Python unit suite reports **1,031 passed, 4 skipped**.
+The broader suite was also run; its limitations are recorded in Testing Evolution below.
+
+Commit: [A7-Green `94d2888f6e`](https://github.com/donnyboy72/rerun/commit/94d2888f6e).
+Evidence: [Green unit-suite output](https://github.com/donnyboy72/rerun/blob/94d2888f6e/docs/assignment-12/green-unit-tests.txt).
+
+### Refactor
+
+The parser now uses early returns instead of nested conditionals, and a comment explains why the fallback must exist before parsing.
+The tests remain unchanged from the Red commit.
+Ruff lint and formatting checks, `pixi run rs-fmt`, and `git diff --check` passed.
+The final full unit-suite result remains **1,031 passed, 4 skipped**.
+
+Commit: [A7-Refactor `9b6e787973`](https://github.com/donnyboy72/rerun/commit/9b6e787973cb52af20bc3272aa1fdfed07e37753).
+Evidence: [final unit-suite output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/refactor-unit-tests.txt).
+
+## Part 4 What the code told us
+
+### Testability findings and design principles
+
+| Component | Obstacle encountered | Design principle | Proposed improvement |
+| --- | --- | --- | --- |
+| `LoggingHandler.emit` | Imports the outgoing logging destination internally, tying conversion to recording machinery. | Low Coupling and Protected Variations. | Inject a log callable so the destination is an explicit boundary. |
+| `script_setup` | Initializes global state and can start network, filesystem, and GUI operations. | Low Coupling and High Cohesion. | Separate sink-selection policy from effects, or inject a recording factory. |
+| `default_strict_mode` | Reads the environment and module state during import, making behavior depend on initialization order. | Information Expert and Protected Variations. | Give a pure value parser an explicit fallback and keep environment access at the boundary. |
+
+Only the defect fix and behavior-preserving refactor were implemented.
+The larger design changes above remain proposals.
+
+### Testing Evolution
+
+| Python SDK metric | Matched before | After |
 | --- | ---: | ---: |
 | Line coverage | 74.54% | 74.74% |
 | Branch coverage | 50.25% | 50.82% |
 | coverage.py combined | 70.97% | 71.22% |
+| Passing tests | 1,549 | 1,583 |
+| Failing tests | 2 | 2 |
+| Skipped tests | 16 | 16 |
 
-The matched baseline had **1,549 passed, 2 failed, 16 skipped**; the final run had **1,583 passed, the same 2 failed, 16 skipped**.
-Both failures are in headless Viewer lifecycle tests: the executable panics loading `Global.Typography.Body`, and process teardown reports permission errors.
-They reproduce without the assignment changes.
-The full Python unit suite passes, but the broader suite is not fully green.
+Reports: [before coverage](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-before-coverage.txt), [after coverage](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-after-coverage.txt), [baseline test output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-before-tests.txt), and [final test output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/matched-after-tests.txt).
 
-High coverage alone is unconvincing: a call can execute without checking its result, and mocks cannot prove native transport works.
-These tests check returned values, Arrow contents, exceptions, routing arguments, and observable subprocess output.
-The complete broader suite was also run; its remaining Viewer failure and exact totals are recorded with the matched results.
-The entire multi-language workspace was not run.
+Both failures are the headless Viewer lifecycle cases `test_viewer_dies_on_client_close` and `test_viewer_can_restart_on_same_port`.
+The executable panics loading `Global.Typography.Body`, and process teardown reports permission errors.
+Both reproduce without the assignment changes.
+The full Python unit suite is green, but the broader suite is not fully green and no passing CI result is claimed.
+The small coverage increase is consistent with adding focused tests to a large SDK; its size is not the measure of assertion quality.
 
-## AI assessment and the riskiest component to change
+### Whether the defect is worth reporting upstream
 
-Codex helped identify initialization order as the reason fresh-process tests were necessary and preserved separate failing and passing commits.
-It initially mistook the lack of directly named tests for a gap in `build_column_args`; coverage showed existing indirect exercise, so that target was replaced rather than counted toward the three.
-It also initially invoked tests under socket restrictions and with an older system Viewer, producing misleading environment failures.
-The AI Use Log records those corrections.
-The component least comfortable to change without tests is `script_setup`: a small precedence change can send recordings to a different destination, create a file, or launch a viewer instead of respecting headless operation.
-The tests pin those choices down, while the integration-suite limitation prevents claiming that every external operation is verified.
+The startup defect is worth reporting because a configuration typo prevents the entire SDK from importing.
+It has a small reproducible case and a minimal fix.
+No upstream issue or PR has been opened; the implementation is published only in this fork.
 
-## Assignment evidence
+## Part 5 Write-up
 
-- [A7-Tests](https://github.com/donnyboy72/rerun/commit/7989b769a5)
-- [A7-Red](https://github.com/donnyboy72/rerun/commit/cb7c42c742)
-- [A7-Green](https://github.com/donnyboy72/rerun/commit/94d2888f6e)
-- [A7-Refactor](https://github.com/donnyboy72/rerun/commit/9b6e787973cb52af20bc3272aa1fdfed07e37753)
+### What testing revealed about the architecture
 
-[Red failure output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/red-tests.txt) · [Passing unit suite](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/refactor-unit-tests.txt) · [AI Use Log](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/AI-Use-Log.md) · [Demo notes](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/Demo.md)
+The SDK separates Arrow conversion from recording and Viewer operations, but short boundary functions still hide global state and external effects.
+Testing them required isolating those effects while preserving real parsing and data conversion.
+
+### Defect discovery and smallest fix
+
+The invalid-environment fallback referred to a value that did not exist during import.
+A fresh interpreter exposed the problem; initializing the fallback before parsing fixed it without changing valid configuration behavior.
+Part 3 links the failing test, smallest fix, and unchanged-test refactor.
+
+### Where AI helped and where it misled
+
+Codex helped identify initialization order as the reason fresh-process tests were necessary and preserved distinct failing and passing commits.
+It initially assumed that no directly named test meant `build_column_args` was untested.
+Coverage showed existing indirect exercise, so that target was replaced rather than counted toward the three.
+It also initially invoked tests under socket restrictions and with an older system Viewer, creating misleading environment failures.
+Those runs were preserved and distinguished from the matched comparison.
+The student's personal assessment of AI use still needs review.
+
+### Component least comfortable to change without tests
+
+`script_setup` is the component least comfortable to change without tests because a small precedence change can redirect recordings, create a file, or launch a Viewer instead of respecting headless operation.
+The new tests pin those decisions down, while integration-suite limitations prevent claiming every external operation is verified.
+This judgment should be reviewed by the student before submission.
+
+## Part 6 In-class presentation walkthrough
+
+Two minutes, no slides, using GitHub and this wiki.
+
+| Time | What to show | What to explain |
+| --- | --- | --- |
+| 0:00–0:35 | Part 3 Red commit and captured failure output. | A fresh process reveals an undefined fallback that an imported-state test misses. |
+| 0:35–1:00 | Green commit and passing unit-suite output. | One initialization line fixes startup and preserves existing valid-value behavior. |
+| 1:00–1:25 | Part 2 startup connection-error test. | Real argument parsing is retained; external recording operations are isolated. |
+| 1:25–1:45 | Refactor commit. | Early returns simplify the parser while tests remain unchanged. |
+| 1:45–2:00 | Testing Evolution and AI assessment. | The assistant confused missing direct tests with missing coverage; coverage alone does not prove assertions. |
+
+The full [demo notes](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/Demo.md) provide additional speaking guidance.
+Use the actual commit links in this page for the four submission links.
+
+## Submission checklist
+
+- [x] Three existing behavioral targets characterized with normal, boundary, and failure cases.
+- [x] A7-Tests commit published in this fork.
+- [x] A7-Red commit contains genuinely failing regression tests and captured failure output.
+- [x] A7-Green commit applies the smallest fix; the full Python unit suite passes.
+- [x] A7-Refactor improves structure with tests unchanged and still passing.
+- [x] Before and after coverage reports committed under `docs/`.
+- [x] Testability findings connected to design principles and proposed improvements.
+- [x] Testing Evolution records the scope, results, and remaining integration failures.
+- [x] Wiki page and AI Use Log published.
+- [ ] Student review of the code, personal AI assessment, and component-risk judgment.
+- [ ] Resolve the two existing Viewer lifecycle failures in a working environment before claiming a fully passing broader suite.
+- [ ] Rehearse and give the two-minute in-class demo.
+- [ ] Submit the four commit links and this wiki link on OAKS.
+
+## AI Use Log
+
+| Date | Tool | How AI Was Used | Verification Performed |
+| --- | --- | --- | --- |
+| 2026-11-11 | OpenAI Codex | Read Assignment 12 and repository instructions; created the assignment branch; inspected coverage gaps; authored characterization and regression tests; fixed the startup defect; refactored the parser; prepared the write-up and demo notes. | Preserved three genuine Red failures; passed all 34 new cases and the complete unit suite; measured matched before and after coverage; reproduced both broader-suite Viewer failures in the baseline; checked Python lint, formatting, and unchanged regression tests. Student review remains pending. |
+| This follow-up | OpenAI Codex | Published the four commits to the student's fork and published the wiki, then reorganized this page to match the existing assignment pages with numbered parts, evidence, presentation guidance, checklist, and an embedded AI Use Log. | Compared Security Analysis, Design Patterns, and Logical Architecture structures; checked commit identifiers, source anchors, and saved results. This update changes wiki documentation only and does not claim a new test run. No upstream PR or issue was opened. |
+
+The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
