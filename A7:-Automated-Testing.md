@@ -1,17 +1,18 @@
 # A7: Automated Testing
 
-This assignment tests existing behavior in Rerun's Python SDK and applies Red, Green, Refactor to a real startup defect.
-The three characterization targets control Python log forwarding, recording destination selection, and SDK-wide strict-mode configuration.
+This assignment characterizes Rerun's native ingestion channels and applies Red, Green, Refactor to a real Python SDK startup defect.
+The three primary Part 2 targets were selected after reviewing test locations across the Rust, C++, Python/notebook, and JavaScript/browser codebase.
 No new features were added.
 
-**Status:** all four assignment commits are published in this fork's `main`, and the complete Python unit suite passes with **1,031 passed and 4 skipped**.
+**Status:** the original four assignment commits and a supplemental A7-Tests commit are published in this fork's `main`, and the complete Python unit suite passes with **1,031 passed and 4 skipped**.
 The broader Python SDK suite has **1,583 passed, 2 failed, and 16 skipped**; the same two headless Viewer failures reproduce in the matched baseline.
+The complete affected Rust channel suite passes **16 tests**, including 12 new characterization cases.
 No upstream PR or issue was opened.
 
 ## Scope and evidence
 
 The code baseline is [`151102da35`](https://github.com/donnyboy72/rerun/tree/151102da35b14cd3c4c46040c27478c438229aa9).
-The final implementation is [`9b6e787973`](https://github.com/donnyboy72/rerun/tree/9b6e787973cb52af20bc3272aa1fdfed07e37753).
+The revised Part 2 implementation is [`d6501c09c5`](https://github.com/donnyboy72/rerun/tree/d6501c09c549e6df8da7a35c29499741e6a2c832); the original Red/Green/Refactor history remains intact.
 Evidence links below use immutable commits rather than a moving branch.
 The assignment is numbered 12, but its required commit prefixes and wiki title use **A7**.
 
@@ -49,70 +50,87 @@ The remaining integration failures also prevent treating the percentage as evide
 
 ## Part 2 Characterize what exists
 
-The three targets had no dedicated automated assertions for the selected behaviors in the pre-assignment baseline.
-This does not mean that their modules were never imported or their functions were never called.
-No production code was changed to make characterization possible.
+### Codebase-wide search and existing test locations
 
-### How existing tests were checked
+Part 2 was reassessed across Rerun rather than limited to the ready-to-run Python environment.
+The review checked source files, inline Rust tests, separate source test modules, crate integration directories, shared end-to-end tests, C++ Catch2 tests, Python/notebook tests, and JavaScript/browser integration code.
+It used baseline `151102da35` so the assignment's own tests were not mistaken for pre-existing coverage.
+This is a static inventory and focused candidate review, not a claim that every function was manually inspected or the entire project was executed under coverage.
 
-The maintainer's guidance for the earlier Rust `duplicate.rs` change identifies two places to check: tests inside the production file under `#[cfg(test)] mod tests`, and integration tests in the crate's `tests/` directory.
-Tests can also be declared in a separate source module, so checking directory names alone is insufficient.
-The audit checked the original source and repository test references at baseline `151102da35`, rather than treating the new assignment tests as pre-existing evidence.
+The maintainer prefers Rust tests in the same production file under `#[cfg(test)] mod tests`, with a crate's `tests/` directory as the alternative for integration tests.
+All three selected functions now have same-file test modules.
+The blocking-operation modules are also gated off on wasm, where those methods are unavailable.
 
-These three targets are Python code, so Rust's `#[cfg(test)]` syntax does not apply to them.
-Their new tests follow the SDK's existing pytest convention in `rerun_py/tests/unit/`.
-For a Rust target, the maintainer's preferred same-file test module or the crate's integration-test directory would be used instead.
+| Repository area | Existing tests and source inspected | Outcome for target selection |
+| --- | --- | --- |
+| Rust storage and indexing | Inline chunk/batcher tests, chunk and optimizer integration suites, and manifest tests in `re_log_encoding/tests/integration/footers_and_manifests.rs`. | Manifest merging already has direct assertions. In-memory providers are exercised by optimizer tests; neither is counted as untested. |
+| Rust SDK and ingestion | Inline `recording_stream.rs` tests, gRPC-client write tests, importer integration tests, and log-channel source. | Selected three specific native channel gaps below; SDK flushing and channel flushing were not conflated. |
+| Rust Viewer and blueprints | Shared Viewer integration suite and separate source test modules, including `test_view_class`; the earlier duplication branch also has `duplicate_tests.rs`. | Checked these locations rather than assuming no same-file test means no tests. No edits to the earlier duplication work. |
+| Rust utilities and code generation | Quota-channel inline tests, backoff tests/doctests, and builder attribute/definition tests. | Existing assertions and generated output were not counted as new gaps. |
+| C++ SDK | Catch2 suite and recursive CMake discovery; recording-stream, entity-path, and time-column code. | FFI and Arrow boundaries are possible future targets, but no zero-indirect-coverage claim is made. |
+| Python SDK and notebook | SDK unit/integration/e2e suites, notebook tests, and interactive programs in `tests/python`. | Earlier 34 Python assignment cases are retained as additional work. |
+| JavaScript/TypeScript and browser | Web Viewer and React wrappers, package scripts, and the shared Rust browser integration harness. | Missing TypeScript test filenames alone do not establish that the browser viewer is untested. |
 
-| Target | Existing evidence checked at the baseline | Behavior lacking dedicated automated assertions | New test location |
-| --- | --- | --- | --- |
-| `LoggingHandler` | Its production module, Python SDK tests, repository test scripts, and references to the class and module. Examples and a documentation snippet use the handler. | Formatted text, path conversion, severity mapping, empty/custom-level input, and formatting failure. | `rerun_py/tests/unit/test_logging_boundaries.py` |
-| `script_setup` | Its production module, SDK tests, and repository test scripts. Interactive release-checklist and visualization scripts call it. | Sink routing and arguments, headless/default behavior, conflicting-flag precedence, and connection-error propagation. | `rerun_py/tests/unit/test_logging_boundaries.py` |
-| `default_strict_mode` | Its production module, references to `RERUN_STRICT`, and existing strict-mode and exception tests. Importing the SDK already exercises its default path. | Parsing all documented environment values, missing/invalid settings, preservation of the initialized fallback, and fresh-import failure. | `rerun_py/tests/unit/test_strict_mode_environment.py` |
+The [full audit](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/Part2-Codebase-Audit.md) records concrete paths, search commands, rejected candidates, testability findings, and limitations.
+The final targets share one crate because they form an important delivery boundary, not because the search was restricted to that crate.
+The assignment permits functions as targets and does not require three languages or three crates.
 
-Existing [`test_exceptions.py`](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/rerun_py/tests/unit/test_exceptions.py) checks strict-mode exception handling, but does not test `RERUN_STRICT` environment parsing.
-The [`release checklist`](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/tests/python/release_checklist/main.py) calls `script_setup` as part of an interactive application; it does not assert the routing cases added here.
-The assignment therefore adds characterization for these specific gaps rather than claiming that all logging, startup, or strict-mode functionality lacked tests.
+### Component 1 LogSender flush acknowledgment
 
-### Component 1 Python logging handler
+[`LogSender::flush_blocking`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/sender.rs#L86) sends a flush marker and waits for the receiving side to acknowledge it.
+The SDK's gRPC-server sink relies on this delivery boundary.
 
-[`LoggingHandler`](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/rerun_sdk/rerun/_logging_handler.py#L8) bridges Python's logging system into Rerun.
-Incorrect conversion can change where a message appears or lose its severity.
+- **Normal:** previously queued recording data is received before the flush marker, the callback acknowledges completion, and flush succeeds.
+- **Boundary:** a zero timeout without an acknowledgment returns `FlushError::Timeout` but still queues the marker.
+- **Failure:** a missing receiver returns `FlushError::Closed`; discarding the callback without acknowledgment also returns Closed.
 
-- **Normal:** a formatted warning preserves its message, maps `WARNING` to `WARN`, and converts the module name into an entity path with the configured prefix.
-- **Boundary:** an empty message, custom severity, and absent prefix retain their current behavior.
-- **Failure:** invalid message-format arguments raise `TypeError`, and no record is forwarded.
+The [four same-file tests](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/sender.rs#L156) use real channels and a scoped consumer thread.
+They do not sleep; bounded waits prevent a regression from hanging the test indefinitely.
 
-The [handler tests](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/tests/unit/test_logging_boundaries.py#L49) retain real `LogRecord` and `TextLog` objects while replacing the outgoing log call.
+### Component 2 LogReceiver timeout and connection state
 
-### Component 2 Script startup and recording destinations
+[`LogReceiver::recv_timeout`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver.rs#L78) distinguishes a quiet source from a disconnected one.
+That distinction matters because a timeout must not make the Viewer discard a live stream.
 
-[`script_setup`](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/rerun_sdk/rerun/_script_helpers.py#L68) initializes recording state and selects stdout, a server, a connection, a file, or a spawned Viewer.
-The selected destination matters because a small precedence change can redirect recording data.
+- **Normal:** a queued message preserves its source and recording identifier.
+- **Boundary:** zero-timeout polling with a live sender returns Timeout and keeps the connection active.
+- **Failure:** after sender disconnection, the receive operation returns Disconnected and updates connection state.
+- **Queue-drain boundary:** messages queued before sender shutdown remain readable; disconnection is observed after the queue drains.
 
-- **Normal:** startup selects each requested sink and forwards the expected arguments and blueprint.
-- **Boundary:** headless operation creates no sink, default startup spawns a Viewer, and conflicting flags preserve the existing stdout-first precedence.
-- **Failure:** a connection error propagates without silently spawning a fallback Viewer.
+The [four same-file tests](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver.rs#L124) check both results and connection-state transitions.
+The existing receiver-set test exercises a different `recv_timeout` implementation on the set, not this receiver method.
 
-The [startup tests](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/tests/unit/test_logging_boundaries.py#L99) use real argument parsing and replace operations that would access the network, filesystem, or GUI.
+### Component 3 LogReceiverSet source removal
 
-### Component 3 Strict-mode environment configuration
+[`LogReceiverSet::remove_by_uri`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver_set.rs#L60) disconnects matching network sources while preserving other ingestion.
 
-[`default_strict_mode`](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/rerun_sdk/rerun/error_utils.py#L22) controls whether SDK misuse raises an exception or produces a warning.
+- **Normal:** matching HTTP, proxy, and dataset sources are disconnected while an unrelated SDK source remains usable.
+- **Boundary:** empty sets, empty input, duplicate matches, and local/JavaScript names that resemble a URI preserve existing behavior.
+- **Failed-match path:** unknown or malformed URI text and differing query strings remove nothing. The method does not parse input or return an error.
+- **Observable disconnection:** removed sources are checked from the sender side with `TrySendError::Disconnected`, rather than only counting entries.
 
-- **Normal:** all eight documented environment values produce the corresponding Boolean, including mixed-case input.
-- **Boundary:** an absent setting returns false even if the current global mode is true.
-- **Failure:** invalid, empty, and whitespace-padded settings print the diagnostic and preserve the already initialized mode.
+The [four same-file tests](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver_set.rs#L218) characterize exact matching without adding normalization or validation features.
 
-These [characterization tests](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/rerun_py/tests/unit/test_strict_mode_environment.py#L12) describe behavior after import.
-The fresh-import defect is tested separately in Part 3.
+### Validation and relation to the earlier Python work
 
-### Additional column-validation tests
+The crate already had three URL-display tests and one receiver-set test.
+The selected functions lacked dedicated behavioral assertions; the claim is not that the entire crate was untested or that these functions could never execute indirectly.
+No production behavior, dependencies, or public test seams were changed.
 
-Five additional cases check matching column data, empty input, component-only input, and mismatched timeline or component lengths.
-`build_column_args` already had substantial indirect coverage, so it is not counted among the three previously untested targets.
-The characterization commit contains **31 cases**, including these five additional cases.
+| Complete Rust crate suite | Passed | Skipped |
+| --- | ---: | ---: |
+| Before the added characterization | 4 | 0 |
+| After the added characterization | 16 | 0 |
 
-Commit: [A7-Tests `7989b769a5`](https://github.com/donnyboy72/rerun/commit/7989b769a5).
+Evidence: [baseline output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-before-tests.txt), [final output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-after-tests.txt), and [Clippy output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-clippy.txt).
+The suite ran through `cargo nextest run --all-features --no-fail-fast -p re_log_channel`; formatting and Clippy with all targets/features pass.
+
+The earlier Python characterization remains additional work, and the Python startup defect still supplies Part 3's Red/Green/Refactor sequence.
+Those 34 cases are separate from the 12 new Rust cases.
+The Python coverage percentages in Parts 1 and 4 do not measure Rust and have not been relabeled as whole-project coverage.
+
+Original commit: [A7-Tests `7989b769a5`](https://github.com/donnyboy72/rerun/commit/7989b769a5).
+Revised Part 2 commit: [A7-Tests `d6501c09c5`](https://github.com/donnyboy72/rerun/commit/d6501c09c549e6df8da7a35c29499741e6a2c832).
 
 ## Part 3 Red Green Refactor on a real defect
 
@@ -155,6 +173,16 @@ Evidence: [final unit-suite output](https://github.com/donnyboy72/rerun/blob/9b6
 
 ### Testability findings and design principles
 
+The revised native targets expose these design concerns:
+
+| Rust function | Testability obstacle | Principle and possible improvement |
+| --- | --- | --- |
+| `LogSender::flush_blocking` | Progress depends on a receiver-owned callback and a timeout. | Low Coupling and Protected Variations: explicit acknowledgment and scoped threads isolate scheduling; a clock/scheduler seam could help if elapsed-time policy expands. |
+| `LogReceiver::recv_timeout` | Connection state changes lazily when a receive operation detects disconnection. | Information Expert: verify the transition with channel lifetime rather than treating the atomic flag as an independent state owner. |
+| `LogReceiverSet::remove_by_uri` | Matching branches on concrete source variants and their display strings. | High Cohesion and Protected Variations: a source-owned matching operation could localize future matching policies. |
+
+The original Python defect and additional tests also revealed the following obstacles:
+
 | Component | Obstacle encountered | Design principle | Proposed improvement |
 | --- | --- | --- | --- |
 | `LoggingHandler.emit` | Imports the outgoing logging destination internally, tying conversion to recording machinery. | Low Coupling and Protected Variations. | Inject a log callable so the destination is an explicit boundary. |
@@ -182,6 +210,8 @@ The executable panics loading `Global.Typography.Body`, and process teardown rep
 Both reproduce without the assignment changes.
 The full Python unit suite is green, but the broader suite is not fully green and no passing CI result is claimed.
 The small coverage increase is consistent with adding focused tests to a large SDK; its size is not the measure of assertion quality.
+The later Part 2 revision adds 12 Rust tests with a separate complete-crate result of **16 passed, 0 skipped**.
+These tests do not change the denominator of the earlier Python reports, and no Rust or entire-project coverage percentage is claimed.
 
 ### Whether the defect is worth reporting upstream
 
@@ -193,7 +223,8 @@ No upstream issue or PR has been opened; the implementation is published only in
 
 ### What testing revealed about the architecture
 
-The SDK separates Arrow conversion from recording and Viewer operations, but short boundary functions still hide global state and external effects.
+The native channel boundary separates sending, receiving, acknowledgment, and source selection, but correctness depends on their shared lifetime and state transitions.
+The Python SDK also separates Arrow conversion from recording and Viewer operations, while short boundary functions still hide global state and external effects.
 Testing them required isolating those effects while preserving real parsing and data conversion.
 
 ### Defect discovery and smallest fix
@@ -209,12 +240,13 @@ It initially assumed that no directly named test meant `build_column_args` was u
 Coverage showed existing indirect exercise, so that target was replaced rather than counted toward the three.
 It also initially invoked tests under socket restrictions and with an older system Viewer, creating misleading environment failures.
 Those runs were preserved and distinguished from the matched comparison.
+It also initially restricted target selection to Python; the student corrected that scope, leading to the codebase-wide audit and the three native functions now used in Part 2.
 The student's personal assessment of AI use still needs review.
 
 ### Component least comfortable to change without tests
 
-`script_setup` is the component least comfortable to change without tests because a small precedence change can redirect recordings, create a file, or launch a Viewer instead of respecting headless operation.
-The new tests pin those decisions down, while integration-suite limitations prevent claiming every external operation is verified.
+`LogSender::flush_blocking` is the component least comfortable to change without tests because returning before acknowledgment can falsely report that earlier recording data was delivered.
+The characterization checks data-before-marker ordering and distinguishes timeout from a closed channel; it does not claim to verify every downstream transport.
 This judgment should be reviewed by the student before submission.
 
 ## Part 6 In-class presentation walkthrough
@@ -225,17 +257,19 @@ Two minutes, no slides, using GitHub and this wiki.
 | --- | --- | --- |
 | 0:00–0:35 | Part 3 Red commit and captured failure output. | A fresh process reveals an undefined fallback that an imported-state test misses. |
 | 0:35–1:00 | Green commit and passing unit-suite output. | One initialization line fixes startup and preserves existing valid-value behavior. |
-| 1:00–1:25 | Part 2 startup connection-error test. | Real argument parsing is retained; external recording operations are isolated. |
+| 1:00–1:25 | Part 2 receiver timeout test in its same-file Rust test module. | A quiet live sender must remain connected; sender disconnection is a different result and state transition. |
 | 1:25–1:45 | Refactor commit. | Early returns simplify the parser while tests remain unchanged. |
 | 1:45–2:00 | Testing Evolution and AI assessment. | The assistant confused missing direct tests with missing coverage; coverage alone does not prove assertions. |
 
-The full [demo notes](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/Demo.md) provide additional speaking guidance.
+The full [demo notes](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/Demo.md) provide additional speaking guidance.
 Use the actual commit links in this page for the four submission links.
 
 ## Submission checklist
 
-- [x] Three existing behavioral targets characterized with normal, boundary, and failure cases.
-- [x] A7-Tests commit published in this fork.
+- [x] Repository-wide test-location and candidate audit across native Rust, C++, Python/notebook, and JavaScript/browser code.
+- [x] Three native Rust functions characterized with 12 normal, boundary, and failure cases in same-file test modules.
+- [x] Complete affected Rust crate suite passes: 16 tests, 0 skipped.
+- [x] Original A7-Tests and supplemental native-characterization commit published in this fork.
 - [x] A7-Red commit contains genuinely failing regression tests and captured failure output.
 - [x] A7-Green commit applies the smallest fix; the full Python unit suite passes.
 - [x] A7-Refactor improves structure with tests unchanged and still passing.
@@ -255,5 +289,6 @@ Use the actual commit links in this page for the four submission links.
 | 2026-11-11 | OpenAI Codex | Read Assignment 12 and repository instructions; created the assignment branch; inspected coverage gaps; authored characterization and regression tests; fixed the startup defect; refactored the parser; prepared the write-up and demo notes. | Preserved three genuine Red failures; passed all 34 new cases and the complete unit suite; measured matched before and after coverage; reproduced both broader-suite Viewer failures in the baseline; checked Python lint, formatting, and unchanged regression tests. Student review remains pending. |
 | This follow-up | OpenAI Codex | Published the four commits to the student's fork and published the wiki, then reorganized this page to match the existing assignment pages with numbered parts, evidence, presentation guidance, checklist, and an embedded AI Use Log. | Compared Security Analysis, Design Patterns, and Logical Architecture structures; checked commit identifiers, source anchors, and saved results. This update changes wiki documentation only and does not claim a new test run. No upstream PR or issue was opened. |
 | Test-location review | OpenAI Codex | Rechecked Part 2 after the student supplied maintainer guidance about inline Rust tests and crate integration tests. Added a baseline audit distinguishing missing behavioral assertions from existing imports, interactive callers, and related tests. | Inspected the original Python modules and baseline test references, existing exception tests, interactive startup callers, and the earlier Rust duplication source and separate test module. Kept the Python tests in the established pytest directory; no implementation changes or new test run. |
+| Codebase-wide revision | OpenAI Codex | Expanded Part 2 beyond Python after student correction; reviewed test locations across Rerun, rejected already exercised candidates, and added three native Rust characterization targets while retaining the original Python work. | Original native crate suite: 4 passed. Final suite: 16 passed, including 12 new cases. All-feature/all-target Clippy, Rust formatting, and diff checks pass. Production behavior and dependencies are unchanged. The static audit is not whole-project coverage. |
 
-The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
+The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
