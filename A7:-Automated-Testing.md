@@ -49,8 +49,29 @@ The remaining integration failures also prevent treating the percentage as evide
 
 ## Part 2 Characterize what exists
 
-The three targets had no dedicated behavioral tests in the Python SDK test directory.
+The three targets had no dedicated automated assertions for the selected behaviors in the pre-assignment baseline.
+This does not mean that their modules were never imported or their functions were never called.
 No production code was changed to make characterization possible.
+
+### How existing tests were checked
+
+The maintainer's guidance for the earlier Rust `duplicate.rs` change identifies two places to check: tests inside the production file under `#[cfg(test)] mod tests`, and integration tests in the crate's `tests/` directory.
+Tests can also be declared in a separate source module, so checking directory names alone is insufficient.
+The audit checked the original source and repository test references at baseline `151102da35`, rather than treating the new assignment tests as pre-existing evidence.
+
+These three targets are Python code, so Rust's `#[cfg(test)]` syntax does not apply to them.
+Their new tests follow the SDK's existing pytest convention in `rerun_py/tests/unit/`.
+For a Rust target, the maintainer's preferred same-file test module or the crate's integration-test directory would be used instead.
+
+| Target | Existing evidence checked at the baseline | Behavior lacking dedicated automated assertions | New test location |
+| --- | --- | --- | --- |
+| `LoggingHandler` | Its production module, Python SDK tests, repository test scripts, and references to the class and module. Examples and a documentation snippet use the handler. | Formatted text, path conversion, severity mapping, empty/custom-level input, and formatting failure. | `rerun_py/tests/unit/test_logging_boundaries.py` |
+| `script_setup` | Its production module, SDK tests, and repository test scripts. Interactive release-checklist and visualization scripts call it. | Sink routing and arguments, headless/default behavior, conflicting-flag precedence, and connection-error propagation. | `rerun_py/tests/unit/test_logging_boundaries.py` |
+| `default_strict_mode` | Its production module, references to `RERUN_STRICT`, and existing strict-mode and exception tests. Importing the SDK already exercises its default path. | Parsing all documented environment values, missing/invalid settings, preservation of the initialized fallback, and fresh-import failure. | `rerun_py/tests/unit/test_strict_mode_environment.py` |
+
+Existing [`test_exceptions.py`](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/rerun_py/tests/unit/test_exceptions.py) checks strict-mode exception handling, but does not test `RERUN_STRICT` environment parsing.
+The [`release checklist`](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/tests/python/release_checklist/main.py) calls `script_setup` as part of an interactive application; it does not assert the routing cases added here.
+The assignment therefore adds characterization for these specific gaps rather than claiming that all logging, startup, or strict-mode functionality lacked tests.
 
 ### Component 1 Python logging handler
 
@@ -233,5 +254,6 @@ Use the actual commit links in this page for the four submission links.
 | --- | --- | --- | --- |
 | 2026-11-11 | OpenAI Codex | Read Assignment 12 and repository instructions; created the assignment branch; inspected coverage gaps; authored characterization and regression tests; fixed the startup defect; refactored the parser; prepared the write-up and demo notes. | Preserved three genuine Red failures; passed all 34 new cases and the complete unit suite; measured matched before and after coverage; reproduced both broader-suite Viewer failures in the baseline; checked Python lint, formatting, and unchanged regression tests. Student review remains pending. |
 | This follow-up | OpenAI Codex | Published the four commits to the student's fork and published the wiki, then reorganized this page to match the existing assignment pages with numbered parts, evidence, presentation guidance, checklist, and an embedded AI Use Log. | Compared Security Analysis, Design Patterns, and Logical Architecture structures; checked commit identifiers, source anchors, and saved results. This update changes wiki documentation only and does not claim a new test run. No upstream PR or issue was opened. |
+| Test-location review | OpenAI Codex | Rechecked Part 2 after the student supplied maintainer guidance about inline Rust tests and crate integration tests. Added a baseline audit distinguishing missing behavioral assertions from existing imports, interactive callers, and related tests. | Inspected the original Python modules and baseline test references, existing exception tests, interactive startup callers, and the earlier Rust duplication source and separate test module. Kept the Python tests in the established pytest directory; no implementation changes or new test run. |
 
 The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
