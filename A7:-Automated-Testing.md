@@ -153,6 +153,67 @@ Revised Part 2 commit: [A7-Tests `d6501c09c5`](https://github.com/donnyboy72/rer
 
 ## Part 3 Red Green Refactor on a real defect
 
+### What the objects and messages mean
+
+The sender and receiver in these diagrams are program objects, not people.
+They represent the two sides of Rerun's internal data channel.
+
+| Object or message | What it is | Plain-language meaning |
+| --- | --- | --- |
+| Sender | Rerun's `LogSender`, which queues messages and provides `flush_blocking`. | The code handing recording data to another part of Rerun. |
+| Queue | The internal channel holding messages until the receiver reads them. | A waiting line for data; putting an item here does not itself run the receiver. |
+| Receiver | Rerun's `LogReceiver`, used by code that reads and handles queued messages. | The receiving side that needs to check the waiting line. In this reproduction, it waits for notification before checking. |
+| Flush marker | A `SmartMessagePayload::Flush` message queued after earlier data. | A request to finish handling the earlier messages and then reply. |
+| Wake notification | The callback registered through `LogReceiver::set_waker`. | A bell telling the receiving code there is work to do. It does not carry the recording data. |
+| Acknowledgment | The receiver invokes the marker's `on_flush_done` callback. | The reply that allows `flush_blocking` to finish successfully. It is not a guarantee of permanent disk storage. |
+| Timeout | The acknowledgment does not arrive within the supplied time limit. | The sender stops waiting and returns `FlushError::Timeout`. |
+
+### Before the fix the receiver is not awakened
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant Q as Queue
+    participant R as Receiver
+
+    Note over R: Waiting for a wake notification
+    S->>Q: Add flush marker after earlier data
+    Note over S: Wait for acknowledgment
+    Note over Q: Flush marker sits unread
+    Note over R: Still waiting for notification
+    Note over S,R: Neither side can make progress
+    Note over S: Timeout returns an error
+```
+
+The broken order is **queue the marker → wait for a reply → wake the receiver**.
+The receiving code needs the notification before it can read and acknowledge the marker, but the sender waits for that acknowledgment first.
+With a finite timeout, the function returns an error before reaching its wake call.
+
+### After the fix wake the receiver before waiting
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant Q as Queue
+    participant R as Receiver
+
+    Note over R: Waiting for a wake notification
+    S->>Q: Add flush marker after earlier data
+    S->>R: Wake up there is something to read
+    Note over S: Wait for acknowledgment
+    R->>Q: Read earlier data then the flush marker
+    R-->>S: Acknowledgment done
+    Note over S: Flush returns successfully
+```
+
+The corrected order is **queue the marker → wake the receiver → wait for a reply**.
+The receiver can now read the queue and acknowledge the flush marker while the sender waits.
+The Green fix moves the existing notification before the acknowledgment wait.
+
+These diagrams show the wake-driven condition reproduced by the regression test, not every Rerun receiver's execution model.
+The old code can still succeed if the receiver is already polling or another event wakes it.
+No particular normal Viewer workflow is claimed to trigger this consistently.
+
 ### Defect found by extending Part 2 characterization
 
 The selected defect is in `LogSender::flush_blocking`, the first method characterized in Part 2.
