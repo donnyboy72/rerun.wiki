@@ -52,6 +52,24 @@ The remaining integration failures also prevent treating the percentage as evide
 
 ## Part 2 Characterize what exists
 
+### Three existing methods with no pre-existing tests found
+
+The selected items are the following **three individual methods**, not the classes that contain them.
+Test absence was checked against the inherited baseline [`151102da35`](https://github.com/donnyboy72/rerun/tree/151102da35b14cd3c4c46040c27478c438229aa9), before this assignment added characterization tests.
+The current fork now contains tests for these methods because writing those tests is the Part 2 deliverable.
+
+| Existing method | Test inside its original source file? | Separate `.test`, `.test.*`, `.spec.*`, test module, or integration test found for this method? | Baseline evidence |
+| --- | --- | --- | --- |
+| `LogSender::flush_blocking` | No. The original `sender.rs` had no test functions or test module. | None found in the repository test-location and method-reference audit. Calls to other types' `flush_blocking` methods are not tests of this method. | [Original sender.rs](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/crates/store/re_log_channel/src/sender.rs). |
+| `LogReceiver::recv_timeout` | No. The original `receiver.rs` had no test functions or test module. | None found for this receiver method. The existing `LogReceiverSet::recv_timeout` test exercises a different method. | [Original receiver.rs](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/crates/store/re_log_channel/src/receiver.rs). |
+| `LogReceiverSet::remove_by_uri` | No test of this method. The file's existing `test_receive_set` tests other receiver-set operations and never calls `remove_by_uri`. | None found. Its baseline call sites are production Viewer source-disconnection controls, not test cases. | [Original receiver_set.rs and its existing inline test](https://github.com/donnyboy72/rerun/blob/151102da35b14cd3c4c46040c27478c438229aa9/crates/store/re_log_channel/src/receiver_set.rs#L218). |
+
+The check included test-like filenames and directories as well as tests embedded inside production files; it was not based solely on whether a `.test` file existed.
+Rust tests can be ordinary `#[test]` functions outside a `mod tests` block, so those were checked too.
+The four pre-existing crate tests were inspected: three cover URL display and one covers receiver-set operations other than the selected methods.
+The entire `LogReceiverSet` class is therefore **not** described as untested.
+This source audit found no pre-existing test cases for the three named methods; it does not establish zero incidental execution through every possible end-to-end path.
+
 ### Codebase-wide search and existing test locations
 
 Part 2 was reassessed across Rerun rather than limited to the ready-to-run Python environment.
@@ -77,7 +95,7 @@ The [full audit](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a3
 The final targets share one crate because they form an important delivery boundary, not because the search was restricted to that crate.
 The assignment permits functions as targets and does not require three languages or three crates.
 
-### Component 1 LogSender flush acknowledgment
+### Existing method 1 LogSender flush acknowledgment
 
 [`LogSender::flush_blocking`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/sender.rs#L86) sends a flush marker and waits for the receiving side to acknowledge it.
 The SDK's gRPC-server sink relies on this delivery boundary.
@@ -89,7 +107,7 @@ The SDK's gRPC-server sink relies on this delivery boundary.
 The [four same-file tests](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/sender.rs#L156) use real channels and a scoped consumer thread.
 They do not sleep; bounded waits prevent a regression from hanging the test indefinitely.
 
-### Component 2 LogReceiver timeout and connection state
+### Existing method 2 LogReceiver timeout and connection state
 
 [`LogReceiver::recv_timeout`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver.rs#L78) distinguishes a quiet source from a disconnected one.
 That distinction matters because a timeout must not make the Viewer discard a live stream.
@@ -102,7 +120,7 @@ That distinction matters because a timeout must not make the Viewer discard a li
 The [four same-file tests](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver.rs#L124) check both results and connection-state transitions.
 The existing receiver-set test exercises a different `recv_timeout` implementation on the set, not this receiver method.
 
-### Component 3 LogReceiverSet source removal
+### Existing method 3 LogReceiverSet source removal
 
 [`LogReceiverSet::remove_by_uri`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/store/re_log_channel/src/receiver_set.rs#L60) disconnects matching network sources while preserving other ingestion.
 
@@ -127,7 +145,7 @@ No production behavior, dependencies, or public test seams were changed.
 Evidence: [baseline output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-before-tests.txt), [final output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-after-tests.txt), and [Clippy output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-clippy.txt).
 The suite ran through `cargo nextest run --all-features --no-fail-fast -p re_log_channel`; formatting and Clippy with all targets/features pass.
 
-The earlier Python characterization remains additional work, and the Python startup defect still supplies Part 3's Red/Green/Refactor sequence.
+The earlier Python characterization and completed startup cycle remain additional historical work; the revised Part 3 selects upstream issue #9211 and is still pending implementation.
 Those 34 cases are separate from the 12 new Rust cases.
 The Python coverage percentages in Parts 1 and 4 do not measure Rust and have not been relabeled as whole-project coverage.
 
@@ -347,5 +365,6 @@ Replace them with the revised #9211 evidence before presenting that issue as the
 | Test-location review | OpenAI Codex | Rechecked Part 2 after the student supplied maintainer guidance about inline Rust tests and crate integration tests. Added a baseline audit distinguishing missing behavioral assertions from existing imports, interactive callers, and related tests. | Inspected the original Python modules and baseline test references, existing exception tests, interactive startup callers, and the earlier Rust duplication source and separate test module. Kept the Python tests in the established pytest directory; no implementation changes or new test run. |
 | Codebase-wide revision | OpenAI Codex | Expanded Part 2 beyond Python after student correction; reviewed test locations across Rerun, rejected already exercised candidates, and added three native Rust characterization targets while retaining the original Python work. | Original native crate suite: 4 passed. Final suite: 16 passed, including 12 new cases. All-feature/all-target Clippy, Rust formatting, and diff checks pass. Production behavior and dependencies are unchanged. The static audit is not whole-project coverage. |
 | Upstream issue selection | OpenAI Codex | Searched upstream bug reports and selected #9211 for the revised Part 3, then updated the issue description, planned cycle, checklist, and demo status. | Read the public issue and discussion, checked open/unassigned status, and compared the local and current upstream box visualizer. Source inspection only: no #9211 reproduction, regression test, fix, or new test run is claimed. No upstream interaction. |
+| Pre-existing test recheck | OpenAI Codex | Clarified Part 2 as three existing methods and added a baseline evidence table after a request to check `.test` files and tests embedded in source. | Inspected the original sender, receiver, and receiver-set source, all four original crate tests, separate test locations, and exact method references. Distinguished the tested receiver-set class from its untested URI-removal method and distinguished two different receive-timeout methods. No code changes or new test run. |
 
 The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
