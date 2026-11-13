@@ -1,20 +1,19 @@
 # A7: Automated Testing
 
-This assignment characterizes Rerun's native ingestion channels and now selects upstream issue #9211 for Part 3's Red, Green, Refactor cycle.
-The previously completed Python SDK startup fix remains documented as earlier work.
-The three primary Part 2 targets were selected after reviewing test locations across the Rust, C++, Python/notebook, and JavaScript/browser codebase.
+This assignment characterizes three existing native Rust log-channel methods and fixes a real defect in one of them, `LogSender::flush_blocking`.
+Part 3 now follows directly from Part 2: extending characterization to a wake-driven receiver revealed that flush waited for acknowledgment before waking the receiver.
 No new features were added.
 
-**Status:** the original four assignment commits and a supplemental A7-Tests commit are published in this fork's `main`, and the complete Python unit suite passes with **1,031 passed and 4 skipped**.
-The broader Python SDK suite has **1,583 passed, 2 failed, and 16 skipped**; the same two headless Viewer failures reproduce in the matched baseline.
-The complete affected Rust channel suite passes **16 tests**, including 12 new characterization cases.
-**Revised Part 3 status:** upstream issue #9211 is selected, but its failing regression test, fix, and refactor have not been implemented.
-No upstream PR or issue was opened.
+**Status:** the matching native A7-Tests, A7-Red, A7-Green, and A7-Refactor commits are published in this fork's `main`.
+The genuine Red failure is captured; Green and Refactor each pass the **complete affected crate suite: 17 passed, 0 skipped**.
+The tests are unchanged from Red through Refactor.
+The earlier Python cycle and upstream #9211 research remain historical work and are not presented as this native fix.
+No upstream issue, comment, or PR was posted.
 
 ## Scope and evidence
 
 The code baseline is [`151102da35`](https://github.com/donnyboy72/rerun/tree/151102da35b14cd3c4c46040c27478c438229aa9).
-The revised Part 2 implementation is [`d6501c09c5`](https://github.com/donnyboy72/rerun/tree/d6501c09c549e6df8da7a35c29499741e6a2c832); the original Red/Green/Refactor history remains intact.
+Part 2 characterization is [`d6501c09c5`](https://github.com/donnyboy72/rerun/tree/d6501c09c549e6df8da7a35c29499741e6a2c832); the final native cycle ends at [`c94f4fbaeb`](https://github.com/donnyboy72/rerun/tree/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5).
 Evidence links below use immutable commits rather than a moving branch.
 The assignment is numbered 12, but its required commit prefixes and wiki title use **A7**.
 
@@ -145,7 +144,7 @@ No production behavior, dependencies, or public test seams were changed.
 Evidence: [baseline output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-before-tests.txt), [final output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-after-tests.txt), and [Clippy output](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/part2-rust-clippy.txt).
 The suite ran through `cargo nextest run --all-features --no-fail-fast -p re_log_channel`; formatting and Clippy with all targets/features pass.
 
-The earlier Python characterization and completed startup cycle remain additional historical work; the revised Part 3 selects upstream issue #9211 and is still pending implementation.
+The earlier Python characterization and startup cycle remain additional historical work; Part 3 now fixes a native flush defect in the first method selected here.
 Those 34 cases are separate from the 12 new Rust cases.
 The Python coverage percentages in Parts 1 and 4 do not measure Rust and have not been relabeled as whole-project coverage.
 
@@ -154,88 +153,100 @@ Revised Part 2 commit: [A7-Tests `d6501c09c5`](https://github.com/donnyboy72/rer
 
 ## Part 3 Red Green Refactor on a real defect
 
-### Selected upstream issue
+### Defect found by extending Part 2 characterization
 
-[Issue #9211: Scale transform on 2D view does not affect label position](https://github.com/rerun-io/rerun/issues/9211) is the selected defect for the revised Part 3.
-At the issue review it was open, unassigned, and labeled as a bug and Quick Issue.
-The report includes reproduction code and describes labels that stay in the wrong place when the boxes they label are scaled between 2D spaces.
-A maintainer acknowledged the issue while noting that using 3D transforms in 2D spaces has limitations.
+The selected defect is in `LogSender::flush_blocking`, the first method characterized in Part 2.
+Its original happy-path test used a receiver that polled independently of wake notifications.
+That left a missing case: a receiver that polls only after the callback registered with `LogReceiver::set_waker` runs.
 
-| Item | Issue #9211 |
+The implementation queued a flush marker, waited for the receiver to acknowledge it, and only then called the receiver's waker.
+A wake-driven receiver cannot process the marker before that notification, so flush can time out even though the receiver is alive.
+With an effectively unlimited timeout, the wait can continue indefinitely.
+The shared channel documents that a sender should wake the receiver whenever it sends a message.
+
+A targeted upstream search for open issues containing `flush` and `waker` found no match during investigation; this is not a guarantee that no related report exists.
+The cycle uses the assignment's second option: a defect exposed by extending characterization of existing code.
+Previously researched issue #9211 concerns unrelated 2D labels and was not reproduced or fixed here.
+
+### Red write a genuinely failing regression and commit it failing
+
+The same-file test is `flush_when_receiver_waits_for_wake_notifies_before_waiting_for_ack` in `sender.rs`.
+It installs a real wake callback, uses a bounded notification channel, and starts a scoped consumer that does not poll the data channel until notified.
+When notified, the consumer receives the actual flush marker and calls its acknowledgment callback.
+The receiver remains alive throughout, so the failure cannot be explained by a disconnected receiver.
+There are no sleeps; bounded waits prevent an indefinite hang.
+
+Command:
+
+```sh
+PATH="$PWD/.pixi/envs/default/bin:$PATH" cargo nextest run --all-features --no-fail-fast -p re_log_channel flush_when_receiver_waits_for_wake
+```
+
+The unchanged production code produced this captured failure:
+
+```text
+flush must wake its receiver before awaiting acknowledgment; got Err(Timeout), receiver woke: false
+Summary: 1 test run: 0 passed, 1 failed, 16 skipped
+```
+
+The other sixteen tests were filtered out for this targeted Red run.
+The test therefore fails for the ordering defect, rather than passing before any fix.
+
+Commit: [A7-Red `e91844fba1`](https://github.com/donnyboy72/rerun/commit/e91844fba1).
+Evidence: [Red failure output](https://github.com/donnyboy72/rerun/blob/e91844fba1/docs/assignment-12/part3-native-red-tests.txt).
+
+### Green make the least change and run the whole affected suite
+
+The smallest fix moves the existing wake block immediately after queuing the marker and before waiting for acknowledgment.
+No new API, dependency, thread, or acknowledgment mechanism was added.
+The regression and Part 2 tests were unchanged.
+
+| Before | After |
 | --- | --- |
-| Affected component | Native Rust spatial Viewer, `Boxes2D` visualization. |
-| Trigger | Log boxes under a scaled child entity, then display them from the parent 2D space. |
-| Reported behavior | Box geometry is scaled correctly, but labels remain at object-space positions. |
-| Expected behavior | Label positions follow the same transform as the boxes. |
-| Local investigation | Source inspection found geometry using `world_from_obj`, while label targets are built from object-space coordinates and passed through an identity conversion. |
-| Reproduction status | Source-level candidate confirmed; no failing automated test or local visual reproduction is claimed yet. |
-| Implementation status | Pending: no #9211 fix, Red commit, Green commit, or Refactor commit exists yet. |
+| Queue flush marker → wait for acknowledgment → wake receiver. | Queue flush marker → wake receiver → wait for acknowledgment. |
 
-Affected source in this fork: [`boxes2d.rs`](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/crates/views/re_view_spatial/src/visualizers/boxes2d.rs#L55).
-The [current upstream file](https://github.com/rerun-io/rerun/blob/main/crates/views/re_view_spatial/src/visualizers/boxes2d.rs) was also checked during issue selection and showed the same coordinate-space mismatch.
-This is evidence for choosing the candidate, not a substitute for the genuinely failing test required by the assignment.
+Command:
 
-### Red plan and required evidence
+```sh
+PATH="$PWD/.pixi/envs/default/bin:$PATH" cargo nextest run --all-features --no-fail-fast -p re_log_channel
+```
 
-Reproduce a scaled `Boxes2D` label placement and assert that its target follows the geometry's transform.
-Check both a per-box label and the single shared-label path, since the visualizer constructs those targets separately.
-Use a same-file `#[cfg(test)] mod tests` block where practical, following the maintainer's placement guidance.
-If a production seam is required to reach label generation without a full renderer, document the exact change and preserve current behavior before fixing it.
-Capture a failure caused by wrong coordinates, then commit that failing regression test.
-**Status: pending; no Red output is available for #9211.**
+Actual complete affected-crate result:
 
-### Green plan and required evidence
+```text
+Summary: 17 tests run: 17 passed, 0 skipped
+```
 
-Apply the smallest change that puts the label targets in the same coordinate space as the transformed boxes.
-Preserve existing label-selection policy and verify that identity transforms keep their existing behavior.
-Run the full affected test suite and record its actual output, including any environment failures.
-**Status: pending; no passing regression or Green commit is claimed for #9211.**
+This runs all tests in `re_log_channel`, including the twelve Part 2 characterization cases and the new regression, rather than just the failing test.
+It is not a claim that the entire multi-language workspace or every downstream integration was rerun.
 
-### Refactor plan and required evidence
+Commit: [A7-Green `ea5ae0246b`](https://github.com/donnyboy72/rerun/commit/ea5ae0246b).
+Evidence: [Green full affected-suite output](https://github.com/donnyboy72/rerun/blob/ea5ae0246b/docs/assignment-12/part3-native-green-tests.txt).
 
-After Green, simplify any repeated coordinate conversion if that improves the structure.
-Keep the regression tests unchanged; explain if no further refactoring is warranted.
-**Status: pending; no Refactor commit exists for #9211.**
+### Refactor improve the structure with tests unchanged
 
-### Earlier completed cycle retained as additional work
+Four identical wake blocks were consolidated into a private `wake_receiver` helper used by send, try-send, flush, and quit.
+The helper retains Green's locking and callback behavior.
+Flush keeps its corrected wake-before-wait order, with a comment explaining why that order matters.
 
-The following commits fix the separate invalid-`RERUN_STRICT` startup defect.
-They remain valid historical evidence, but they do not reproduce or fix upstream issue #9211 and must not be presented as its completed cycle.
+The full affected suite was rerun and again reported **17 passed, 0 skipped**.
+Clippy with all features and targets and warnings denied, repository Rust formatting, and diff checks pass.
+The entire sender test module was compared byte-for-byte to Red and is identical; no other test source changed during Green or Refactor.
 
-#### Earlier defect and reproduction
+Commit: [A7-Refactor `c94f4fbaeb`](https://github.com/donnyboy72/rerun/commit/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5).
+Evidence: [Refactor full affected-suite output](https://github.com/donnyboy72/rerun/blob/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5/docs/assignment-12/part3-native-refactor-tests.txt), [unchanged-test verification](https://github.com/donnyboy72/rerun/blob/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5/docs/assignment-12/part3-native-unchanged-tests.json), and [Clippy output](https://github.com/donnyboy72/rerun/blob/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5/docs/assignment-12/part3-native-clippy.txt).
 
-Reading the configuration code exposed an initialization-order error.
-With `RERUN_STRICT=invalid`, importing `rerun` printed a diagnostic and then raised `NameError` because `_strict_mode` had not been assigned yet.
-Calling the parser after importing the SDK would miss this defect because the fallback already exists.
+### Four current submission commits
 
-#### Earlier Red
+| Required commit | Link |
+| --- | --- |
+| A7-Tests characterize the three native methods | [`d6501c09c5`](https://github.com/donnyboy72/rerun/commit/d6501c09c5) |
+| A7-Red commit the genuine flush failure | [`e91844fba1`](https://github.com/donnyboy72/rerun/commit/e91844fba1) |
+| A7-Green move the wake before the wait | [`ea5ae0246b`](https://github.com/donnyboy72/rerun/commit/ea5ae0246b) |
+| A7-Refactor consolidate receiver notification | [`c94f4fbaeb`](https://github.com/donnyboy72/rerun/commit/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5) |
 
-Three [fresh-process regression cases](https://github.com/donnyboy72/rerun/blob/cb7c42c742/rerun_py/tests/unit/test_strict_mode_environment.py#L41) reproduce startup with an invalid word, an empty value, and a whitespace-padded value.
-They assert successful import, the diagnostic, and the resulting false strict mode.
-All three genuinely failed before the fix with the expected `NameError`.
-
-Commit: [A7-Red `cb7c42c742`](https://github.com/donnyboy72/rerun/commit/cb7c42c742).
-Evidence: [captured failure output](https://github.com/donnyboy72/rerun/blob/cb7c42c742/docs/assignment-12/red-tests.txt).
-
-#### Earlier Green
-
-The smallest fix initializes `_strict_mode = False` before environment parsing.
-Valid settings still select their existing modes; invalid settings retain the existing diagnostic and preserve the current mode on subsequent calls.
-All 34 new cases pass, and the complete Python unit suite reports **1,031 passed, 4 skipped**.
-The broader suite was also run; its limitations are recorded in Testing Evolution below.
-
-Commit: [A7-Green `94d2888f6e`](https://github.com/donnyboy72/rerun/commit/94d2888f6e).
-Evidence: [Green unit-suite output](https://github.com/donnyboy72/rerun/blob/94d2888f6e/docs/assignment-12/green-unit-tests.txt).
-
-#### Earlier Refactor
-
-The parser now uses early returns instead of nested conditionals, and a comment explains why the fallback must exist before parsing.
-The tests remain unchanged from the Red commit.
-Ruff lint and formatting checks, `pixi run rs-fmt`, and `git diff --check` passed.
-The final full unit-suite result remains **1,031 passed, 4 skipped**.
-
-Commit: [A7-Refactor `9b6e787973`](https://github.com/donnyboy72/rerun/commit/9b6e787973cb52af20bc3272aa1fdfed07e37753).
-Evidence: [final unit-suite output](https://github.com/donnyboy72/rerun/blob/9b6e787973cb52af20bc3272aa1fdfed07e37753/docs/assignment-12/refactor-unit-tests.txt).
+The [full native cycle notes](https://github.com/donnyboy72/rerun/blob/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5/docs/assignment-12/Part3-Native-Flush.md) include the reproduction design and limitations.
+The earlier Python cycle is retained in Git history, but its commits and test output are not evidence for this defect.
 
 ## Part 4 What the code told us
 
@@ -257,7 +268,8 @@ The original Python defect and additional tests also revealed the following obst
 | `script_setup` | Initializes global state and can start network, filesystem, and GUI operations. | Low Coupling and High Cohesion. | Separate sink-selection policy from effects, or inject a recording factory. |
 | `default_strict_mode` | Reads the environment and module state during import, making behavior depend on initialization order. | Information Expert and Protected Variations. | Give a pure value parser an explicit fallback and keep environment access at the boundary. |
 
-Only the earlier Python startup fix and its behavior-preserving refactor were implemented; the newly selected #9211 fix remains pending.
+The native flush ordering fix and private wake-helper refactor are implemented.
+The earlier Python startup fix remains additional history; broader clock/scheduler and URI-policy changes remain proposals.
 The larger design changes above remain proposals.
 
 ### Testing Evolution
@@ -278,15 +290,16 @@ The executable panics loading `Global.Typography.Body`, and process teardown rep
 Both reproduce without the assignment changes.
 The full Python unit suite is green, but the broader suite is not fully green and no passing CI result is claimed.
 The small coverage increase is consistent with adding focused tests to a large SDK; its size is not the measure of assertion quality.
-The later Part 2 revision adds 12 Rust tests with a separate complete-crate result of **16 passed, 0 skipped**.
+The native crate progressed from **4 passing tests** at baseline to **16** after Part 2 characterization and **17** after the Part 3 regression and fix.
+Both native Green and Refactor runs pass the complete affected-crate suite with no skips.
 These tests do not change the denominator of the earlier Python reports, and no Rust or entire-project coverage percentage is claimed.
 
 ### Whether the defect is worth reporting upstream
 
-The selected defect is already reported in [upstream issue #9211](https://github.com/rerun-io/rerun/issues/9211), so a duplicate issue is unnecessary.
-A verified reproduction and regression test could add useful evidence once the issue is reproduced locally.
-The existing Python startup fix concerns a different defect.
-No issue comment, new issue, or upstream PR has been posted.
+The native flush defect is worth reporting because notification order can make a live receiver appear to time out, and the reproduction and fix are small.
+A targeted search found no matching open flush/waker report, but a full duplicate check would still be needed before reporting.
+Issue #9211 is unrelated and is not used to claim that this defect is already reported.
+No upstream comment, issue, or PR was posted.
 
 ## Part 5 Write-up
 
@@ -298,9 +311,10 @@ Testing them required isolating those effects while preserving real parsing and 
 
 ### Defect discovery and smallest fix
 
-The revised Part 3 uses an existing upstream report of labels that fail to follow scaled 2D boxes.
-Source inspection identified a likely geometry/label coordinate-space mismatch, but a failing regression and smallest verified fix are still pending.
-Part 3 separately preserves the earlier Python startup fix and its genuine Red/Green/Refactor evidence.
+Extending Part 2's flush characterization exposed a wake-driven receiver that could not acknowledge the marker until notified.
+The new Red test genuinely failed with Timeout and no wake.
+Green moves the existing wake before the wait; the private-helper Refactor keeps the tests unchanged.
+Part 3 links the real failure, smallest fix, and passing complete affected-suite output.
 
 ### Where AI helped and where it misled
 
@@ -310,6 +324,7 @@ Coverage showed existing indirect exercise, so that target was replaced rather t
 It also initially invoked tests under socket restrictions and with an older system Viewer, creating misleading environment failures.
 Those runs were preserved and distinguished from the matched comparison.
 It also initially restricted target selection to Python; the student corrected that scope, leading to the codebase-wide audit and the three native functions now used in Part 2.
+The native regression harness initially used an unbounded notification channel; Clippy prompted correction to a bounded channel before the final Red commit and failure capture.
 The student's personal assessment of AI use still needs review.
 
 ### Component least comfortable to change without tests
@@ -321,40 +336,33 @@ This judgment should be reviewed by the student before submission.
 ## Part 6 In-class presentation walkthrough
 
 Two minutes, no slides, using GitHub and this wiki.
-The revised #9211 demo is not ready until its Red/Green/Refactor evidence exists; the table below describes the intended walkthrough.
+Use the four current native submission commits listed in Part 3.
 
 | Time | What to show | What to explain |
 | --- | --- | --- |
-| 0:00–0:35 | Issue #9211 and its future Red commit/output. | Scaled boxes and their labels must use the same coordinate space. Evidence pending. |
-| 0:35–1:00 | Future #9211 Green commit and affected-suite output. | Show the smallest verified label-transform fix. Evidence pending. |
-| 1:00–1:25 | Part 2 receiver timeout test in its same-file Rust test module. | A quiet live sender must remain connected; sender disconnection is a different result and state transition. |
-| 1:25–1:45 | Future #9211 Refactor commit or rationale. | Explain the structural improvement with regression tests unchanged. Evidence pending. |
-| 1:45–2:00 | Testing Evolution and AI assessment. | The assistant confused missing direct tests with missing coverage; coverage alone does not prove assertions. |
+| 0:00–0:35 | Native Red commit and captured failure output. | The sender waits for acknowledgment before waking a receiver that depends on notification. |
+| 0:35–1:00 | Native Green diff and 17-passing full affected-suite result. | The smallest fix moves the existing wake before the wait. |
+| 1:00–1:25 | Part 2 receiver timeout test in its same-file Rust module. | A quiet live sender stays connected; sender disconnection is a different result and state transition. |
+| 1:25–1:45 | Native Refactor and unchanged-test proof. | One private wake helper removes repetition while preserving Green behavior. |
+| 1:45–2:00 | AI assessment and validation scope. | Explain the initial Python-only selection and bounded-channel correction; 17 tests covers the affected crate, not the whole workspace. |
 
-The full [demo notes](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/Demo.md) provide additional speaking guidance.
-The linked demo notes and original commit links describe the earlier cycle.
-Replace them with the revised #9211 evidence before presenting that issue as the submitted Part 3.
+The updated [demo notes](https://github.com/donnyboy72/rerun/blob/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5/docs/assignment-12/Demo.md) follow this native cycle.
 
 ## Submission checklist
 
-- [x] Repository-wide test-location and candidate audit across native Rust, C++, Python/notebook, and JavaScript/browser code.
-- [x] Three native Rust functions characterized with 12 normal, boundary, and failure cases in same-file test modules.
-- [x] Complete affected Rust crate suite passes: 16 tests, 0 skipped.
-- [x] Original A7-Tests and supplemental native-characterization commit published in this fork.
-- [x] Earlier Python startup cycle preserved with failing Red output and passing Green/Refactor checks.
-- [x] Upstream issue #9211 selected and affected local/upstream source inspected.
-- [ ] Reproduce #9211 with a genuinely failing test and capture its Red output.
-- [ ] Implement the smallest #9211 fix and record the full affected-suite result.
-- [ ] Refactor with the #9211 tests unchanged, or explain why further refactoring is unwarranted.
-- [ ] Update coverage and final submission/demo links for the revised Part 3.
-- [x] Before and after coverage reports committed under `docs/`.
-- [x] Testability findings connected to design principles and proposed improvements.
-- [x] Testing Evolution records the scope, results, and remaining integration failures.
-- [x] Wiki page and AI Use Log published.
-- [ ] Student review of the code, personal AI assessment, and component-risk judgment.
-- [ ] Resolve the two existing Viewer lifecycle failures in a working environment before claiming a fully passing broader suite.
-- [ ] Rehearse and give the two-minute in-class demo.
-- [ ] Submit the four commit links and this wiki link on OAKS.
+- [x] Codebase-wide test-location and candidate audit, including inline and separate tests.
+- [x] Three existing native methods characterized with twelve normal, boundary, and failure cases.
+- [x] A7-Tests native characterization commit published in this fork.
+- [x] A7-Red genuinely fails for the native flush defect, with captured output committed.
+- [x] A7-Green makes the smallest fix and passes the complete affected-crate suite: 17 tests.
+- [x] A7-Refactor improves structure; tests are unchanged and all seventeen pass.
+- [x] Testability findings connect actual obstacles to design principles.
+- [x] Earlier Python before/after coverage reports remain under `docs/`, with their limited scope stated.
+- [x] Wiki, current four commit links, AI Use Log, and demo notes published.
+- [ ] Student review of the implementation and personal AI assessment.
+- [ ] Native before/after coverage percentages remain unmeasured; do not present the earlier Python percentages as Rust coverage.
+- [ ] Rehearse and give the two-minute demo.
+- [ ] Submit the four current native commit links and this wiki link on OAKS.
 
 ## AI Use Log
 
@@ -366,5 +374,6 @@ Replace them with the revised #9211 evidence before presenting that issue as the
 | Codebase-wide revision | OpenAI Codex | Expanded Part 2 beyond Python after student correction; reviewed test locations across Rerun, rejected already exercised candidates, and added three native Rust characterization targets while retaining the original Python work. | Original native crate suite: 4 passed. Final suite: 16 passed, including 12 new cases. All-feature/all-target Clippy, Rust formatting, and diff checks pass. Production behavior and dependencies are unchanged. The static audit is not whole-project coverage. |
 | Upstream issue selection | OpenAI Codex | Searched upstream bug reports and selected #9211 for the revised Part 3, then updated the issue description, planned cycle, checklist, and demo status. | Read the public issue and discussion, checked open/unassigned status, and compared the local and current upstream box visualizer. Source inspection only: no #9211 reproduction, regression test, fix, or new test run is claimed. No upstream interaction. |
 | Pre-existing test recheck | OpenAI Codex | Clarified Part 2 as three existing methods and added a baseline evidence table after a request to check `.test` files and tests embedded in source. | Inspected the original sender, receiver, and receiver-set source, all four original crate tests, separate test locations, and exact method references. Distinguished the tested receiver-set class from its untested URI-removal method and distinguished two different receive-timeout methods. No code changes or new test run. |
+| 2026-11-12 native Part 3 | OpenAI Codex | Matched Part 3 to Part 2 by extending flush characterization; committed a genuine failure, moved notification before acknowledgment waiting, and extracted repeated wake logic. Updated the native submission links and demo. | Red: Err(Timeout), receiver woke false. Green and Refactor: complete affected crate 17 passed, 0 skipped. Tests match Red byte-for-byte; warnings-denied Clippy, Rust formatting, and diff checks pass. No entire-workspace or native coverage-percentage claim; no upstream posts. |
 
-The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/d6501c09c549e6df8da7a35c29499741e6a2c832/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
+The [detailed AI Use Log](https://github.com/donnyboy72/rerun/blob/c94f4fbaeb53a0320edd35d4831ee9e57c9da4c5/docs/assignment-12/AI-Use-Log.md) preserves the assistant's initial mistakes and the remaining student review responsibilities.
