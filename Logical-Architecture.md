@@ -49,6 +49,8 @@ flowchart TB
         Viewer[crates/viewer/re_viewer]
         ViewerContext[crates/viewer/re_viewer_context]
         Views[crates/viewer/re_view_*]
+        GraphCollapse[Final project: crates/views/re_view_graph collapse and disclosure UI]
+        GraphBlueprint[ViewProperty and blueprint persistence: saved node references]
         Renderer[crates/viewer/re_renderer]
         UI[crates/viewer/re_ui and panel crates]
     end
@@ -73,6 +75,10 @@ flowchart TB
     ViewerContext --> Query
     ViewerContext --> Views
     Views --> Renderer
+    Views --> GraphCollapse
+    GraphCollapse --> GraphBlueprint
+    style GraphCollapse fill:#ffe4a3
+    style GraphBlueprint fill:#ffe4a3
     Viewer --> UI
 ```
 
