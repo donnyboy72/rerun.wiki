@@ -3,6 +3,8 @@
 This fork implements [Rerun issue #12953](https://github.com/rerun-io/rerun/issues/12953): collapse and expand directed graph subtrees, show the hidden-node count, and restore collapse state through blueprints.
 No pull request or upstream issue is being created.
 
+The earlier [image region inspector project report](Image-Region-Inspector-Code-Complete) is preserved separately.
+
 ## 1. Feature and acceptance criteria
 
 - A directed node with outgoing descendants has a disclosure control.
