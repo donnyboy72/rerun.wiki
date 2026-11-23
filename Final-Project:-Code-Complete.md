@@ -167,6 +167,63 @@ GraphVisibility is the Information Expert for reachability; GraphView acts as th
 ViewProperty provides indirection to the existing blueprint persistence flow.
 The generated schema types preserve stable entity-qualified node strings, while graph operations use existing NodeId values.
 
+### Sequence diagram: collapse, expand, and restore
+
+The UI reports a toggle during drawing; GraphView saves it through the existing blueprint command flow.
+The next frame derives visibility from the updated flags rather than editing the recording.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Drawing as Graph drawing
+    participant Interaction as GraphInteraction
+    participant View as GraphView
+    participant Property as ViewProperty / blueprint commands
+    participant Store as Blueprint store
+    participant Model as Graph / GraphVisibility
+    participant Layout as Layout provider
+    participant Host as Native Viewer lifecycle
+
+    User->>Drawing: Click collapse beside node A
+    Drawing->>Interaction: Record A in toggled_nodes
+    View->>Interaction: Read frame interaction result
+    View->>Property: Save entity-qualified reference for A
+    Property->>Store: Apply queued blueprint update
+    Note over View,Store: Request repaint; updated state is read next frame
+    View->>Property: Read collapsed node references
+    Property->>Store: Query GraphCollapse property
+    Store-->>View: Saved references
+    View->>Model: Filter current graph using collapsed IDs
+    Model->>Model: Traverse outgoing edges with visited set
+    Model-->>View: Visible graph and unique hidden counts
+    View->>Layout: Request layout of visible nodes and edges
+    Layout-->>Drawing: Geometry
+    Drawing-->>User: Show A with +N; hide descendants
+
+    alt Expand A
+        User->>Drawing: Click +N
+        Drawing->>Interaction: Record A in toggled_nodes
+        View->>Property: Remove matching reference for A
+    else Expand all
+        User->>View: Click Expand all toolbar button
+        View->>Property: Save empty collapse reference list
+    end
+    Property->>Store: Apply queued blueprint update
+    Note over View,Model: Next frame recomputes visibility; expanding A retains other flags
+
+    User->>Host: Quit normally with persistence enabled
+    Host->>Store: Persist active blueprint using existing lifecycle
+    User->>Host: Reopen same recording
+    Host->>Store: Restore matching saved blueprint
+    View->>Property: Read restored collapse references
+    Property->>Store: Query GraphCollapse property
+    Store-->>View: Restored references
+    View->>Model: Derive visibility for current topology
+    Note over Host,Store: Direct recording identity must match; an explicitly activated replacement blueprint overrides saved settings
+```
+
+Native persistence follows the host conditions documented in the demonstration section; blueprint export/import is another supported restoration path.
+
 ## 3. Project rules followed
 
 The repository says “Never edit generated files directly”; definitions were edited and bindings regenerated with the project code generator.
