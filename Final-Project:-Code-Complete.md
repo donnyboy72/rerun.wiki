@@ -189,7 +189,7 @@ sequenceDiagram
     View->>Interaction: Read frame interaction result
     View->>Property: Save entity-qualified reference for A
     Property->>Store: Apply queued blueprint update
-    Note over View,Store: Request repaint; updated state is read next frame
+    Note over View,Store: Request repaint, updated state is read next frame
     View->>Property: Read collapsed node references
     Property->>Store: Query GraphCollapse property
     Store-->>View: Saved references
@@ -198,7 +198,7 @@ sequenceDiagram
     Model-->>View: Visible graph and unique hidden counts
     View->>Layout: Request layout of visible nodes and edges
     Layout-->>Drawing: Geometry
-    Drawing-->>User: Show A with +N; hide descendants
+    Drawing-->>User: Show A with +N, hide descendants
 
     alt Expand A
         User->>Drawing: Click +N
@@ -209,7 +209,7 @@ sequenceDiagram
         View->>Property: Save empty collapse reference list
     end
     Property->>Store: Apply queued blueprint update
-    Note over View,Model: Next frame recomputes visibility; expanding A retains other flags
+    Note over View,Model: Next frame recomputes visibility, expanding A retains other flags
 
     User->>Host: Quit normally with persistence enabled
     Host->>Store: Persist active blueprint using existing lifecycle
@@ -219,7 +219,7 @@ sequenceDiagram
     Property->>Store: Query GraphCollapse property
     Store-->>View: Restored references
     View->>Model: Derive visibility for current topology
-    Note over Host,Store: Direct recording identity must match; an explicitly activated replacement blueprint overrides saved settings
+    Note over Host,Store: Direct recording identity must match, an explicitly activated replacement blueprint overrides saved settings
 ```
 
 Native persistence follows the host conditions documented in the demonstration section; blueprint export/import is another supported restoration path.
