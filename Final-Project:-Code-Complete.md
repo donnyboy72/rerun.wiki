@@ -42,6 +42,131 @@ Security follows the earlier [analysis](Security-Analysis): Viewer availability 
 No new network entry point or filesystem destination is introduced; iterative traversal avoids recursion overflow.
 Automatic browser persistence remains outside scope because the host Viewer does not implement it.
 
+### System diagram: graph collapse data flow
+
+This expands the marked presentation-layer components in the earlier logical architecture diagram.
+Solid arrows show data or interaction flow; dashed arrows show build-time generation.
+The recording remains unchanged: visibility is derived before layout, while collapse flags are stored in the separate blueprint.
+
+```mermaid
+flowchart TB
+    User[Viewer user]
+    Recording[(Recording store: nodes and edges)]
+    Blueprint[(Blueprint store: saved collapse flags)]
+    subgraph GraphView[Graph View presentation]
+        Visualizers[Node and edge visualizers]
+        Controller[GraphView: coordinate frame and interactions]
+        Model[Graph and GraphVisibility: reachability and filtering]
+        Layout[LayoutRequest and existing layout provider]
+        Drawing[Shared node drawing: collapse button and hidden count]
+        Interaction[GraphInteraction: toggled node IDs]
+    end
+    Property[Existing ViewProperty and blueprint commands]
+    Definitions[Blueprint source definitions]
+    Generated[Generated Rust, Python and C++ bindings]
+    Recording --> Visualizers
+    Visualizers --> Controller
+    Blueprint --> Property
+    Property -->|Read saved entity and node references| Controller
+    Controller -->|Topology and collapsed IDs| Model
+    Model -->|Visible nodes and edges| Layout
+    Layout -->|Node and edge geometry| Drawing
+    Model -->|Disclosure state and hidden counts| Drawing
+    User -->|Collapse, expand or Expand all| Drawing
+    Drawing --> Interaction
+    Interaction --> Controller
+    Controller -->|Save updated references or clear flags| Property
+    Property --> Blueprint
+    Definitions -.-> Generated
+    Generated -.-> Property
+```
+
+Native reopening and blueprint export/import reuse the existing blueprint lifecycle.
+The same shared drawing path handles explicit and implicit nodes; their tooltips and selection behavior remain distinct.
+
+### Class diagram: responsibilities and relationships
+
+This is a focused UML view of the Rust types, not a complete listing of their fields or generated methods.
+Collection element types are shown without Rust generic syntax for readability.
+GraphVisibility owns one disclosure-state map after the cleanup; GraphInteraction is a per-frame result, not persistent state.
+
+```mermaid
+classDiagram
+    class ViewClass {
+        <<trait>>
+    }
+    class GraphView {
+        +ui()
+    }
+    class Graph {
+        -entity: EntityPath
+        -nodes: Node collection
+        -edges: EdgeTemplate collection
+        -visibility: GraphVisibility
+        +collapse(collapsed)
+        +collapse_control(node)
+        +node_size(node)
+        +node_position(node)
+    }
+    class Node {
+        <<enum>>
+        Explicit
+        Implicit
+        +id()
+        +graph_node()
+        +label()
+    }
+    class NodeInstance {
+        +id: NodeId
+        +graph_node: GraphNode
+    }
+    class GraphVisibility {
+        -hidden: NodeId set
+        -controls: NodeId to collapsed flag and count
+        +new(nodes, edges, collapsed)
+        +is_visible(node)
+        +control(node)
+    }
+    class GraphInteraction {
+        +hover_click_item
+        +toggled_nodes: NodeId collection
+    }
+    class LayoutRequest {
+        +from_graphs(graphs)
+    }
+    class ViewProperty {
+        +component_array_or_empty()
+        +save_blueprint_component()
+    }
+    class GraphCollapse {
+        +collapsed_nodes: optional component batch
+    }
+    class CollapsedGraphNode {
+        +node: GraphNodeReference
+    }
+    class GraphNodeReference {
+        +entity_path: EntityPath
+        +node_id: Utf8
+    }
+    ViewClass <|.. GraphView : implements
+    GraphView ..> Graph : builds and filters
+    GraphView ..> LayoutRequest : requests layout
+    GraphView ..> GraphInteraction : consumes UI result
+    GraphView ..> ViewProperty : reads and saves flags
+    GraphView ..> GraphCollapse : selects property schema
+    Graph "1" *-- "1" GraphVisibility
+    Graph "1" *-- "0..*" Node
+    Node *-- NodeInstance : explicit variant
+    LayoutRequest ..> Graph : consumes visible geometry
+    ViewProperty ..> GraphCollapse : accesses blueprint components
+    GraphCollapse "1" --> "0..*" CollapsedGraphNode : serialized batch
+    CollapsedGraphNode "1" *-- "1" GraphNodeReference
+```
+
+GraphVisibility is the Information Expert for reachability; GraphView acts as the Controller.
+ViewProperty provides indirection to the existing blueprint persistence flow.
+The generated schema types preserve stable entity-qualified node strings, while graph operations use existing NodeId values.
+
 ## 3. Project rules followed
 
 The repository says “Never edit generated files directly”; definitions were edited and bindings regenerated with the project code generator.
